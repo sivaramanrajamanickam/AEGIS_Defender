@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from defusedxml import ElementTree as ET   # tool output is untrusted: block XXE/entity bombs
 from urllib.parse import urlparse
 
@@ -252,27 +254,45 @@ class ZAP(Adapter):
     ok_codes = (0, 1, 2)       # baseline: 1=FAIL 2=WARN
     categories = ["web-dast", "xss", "injection", "session"]
     out_mount = "/zap/wrk"           # the ZAP image writes reports to /zap/wrk
+    out_name = "zap-report.json"
     keep_binary_in_docker = True     # image has no ENTRYPOINT: the command must name zap-baseline.py
 
     def command(self, target, outfile, rps, profile):
-        rep = "out.txt" if outfile.startswith("/zap/wrk") else outfile
+        rep = os.path.basename(outfile) if outfile.startswith("/zap/wrk") else outfile
         return ["zap-baseline.py", "-t", target, "-J", rep, "-I", "-m", "5"]
 
     def parse(self, raw, target, file_text):
         out = []
-        data = json.loads(file_text) if file_text.strip().startswith("{") else {}
         risk = {"3": "high", "2": "medium", "1": "low", "0": "info"}
         conf = {"4": "high", "3": "high", "2": "medium", "1": "low", "0": "low"}
-        for site in data.get("site", []):
-            for a in site.get("alerts", []):
-                inst = a.get("instances", [{}])
-                out.append(Finding(
-                    title=a.get("name", "ZAP alert"), category="web-vulnerability", severity=risk.get(str(a.get("riskcode")), "info"),
-                    asset=_host(target), url=(inst[0].get("uri") if inst else target) or target, source="zap",
-                    evidence=(inst[0].get("evidence", "") if inst else "")[:400], description=a.get("desc", "")[:800],
-                    remediation=a.get("solution", "")[:800], cwe=[f"CWE-{a['cweid']}"] if a.get("cweid") not in (None, "", "-1") else [],
-                    confidence=conf.get(str(a.get("confidence")), "medium"), verification=Verification.NEEDS_MANUAL.value,
-                    rule_id=f"zap:{a.get('pluginid')}"))
+        if file_text.strip().startswith("{"):
+            data = json.loads(file_text)
+            for site in data.get("site", []):
+                for a in site.get("alerts", []):
+                    inst = a.get("instances", [{}])
+                    out.append(Finding(
+                        title=a.get("name", "ZAP alert"), category="web-vulnerability", severity=risk.get(str(a.get("riskcode")), "info"),
+                        asset=_host(target), url=(inst[0].get("uri") if inst else target) or target, source="zap",
+                        evidence=(inst[0].get("evidence", "") if inst else "")[:400], description=a.get("desc", "")[:800],
+                        remediation=a.get("solution", "")[:800], cwe=[f"CWE-{a['cweid']}"] if a.get("cweid") not in (None, "", "-1") else [],
+                        confidence=conf.get(str(a.get("confidence")), "medium"), verification=Verification.NEEDS_MANUAL.value,
+                        rule_id=f"zap:{a.get('pluginid')}"))
+            return out, []
+        # Fallback: the JSON report was not produced. Never drop alerts silently: parse the console summary.
+        cur = None
+        for line in raw.splitlines():
+            m = re.match(r"^(WARN|FAIL)-NEW: (.+?) \[(\d+)\] x (\d+)", line)
+            if m:
+                cur = Finding(title=m.group(2), category="web-vulnerability", severity="medium" if m.group(1) == "FAIL" else "low",
+                              asset=_host(target), url=target, source="zap", rule_id=f"zap:{m.group(3)}", confidence="low",
+                              verification=Verification.NEEDS_MANUAL.value,
+                              description="Parsed from ZAP console output because the JSON report was missing; severity is approximate.")
+                out.append(cur)
+            elif cur is not None and line.startswith("\thttp"):
+                if cur.url == target:
+                    cur.url = line.strip().split(" ")[0]
+        if not out and "PASS:" not in raw and "FAIL-NEW" not in raw:
+            raise RuntimeError("ZAP produced neither a report file nor a recognisable console summary")
         return out, []
 
 

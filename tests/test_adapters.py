@@ -48,3 +48,21 @@ def test_every_adapter_has_registry_entry_and_unimplemented_tools_are_flagged():
     reg = load_registry()
     assert {t["adapter"] for t in reg if t.get("adapter")} == set(ADAPTERS)
     assert all(t.get("cost") and t.get("licence") for t in reg)
+
+ZAP_CONSOLE = """PASS: Cookie Without Secure Flag [10011]
+WARN-NEW: Content Security Policy (CSP) Header Not Set [10038] x 2
+\thttp://t.example (200 OK)
+\thttp://t.example/x (404 Not Found)
+WARN-NEW: Sub Resource Integrity Attribute Missing [90003] x 1
+\thttp://t.example (200 OK)
+FAIL-NEW: 0\tFAIL-INPROG: 0\tWARN-NEW: 2
+"""
+
+def test_zap_never_drops_alerts_when_report_file_missing():
+    f, _ = ZAP().parse(ZAP_CONSOLE, "http://t.example", "")
+    assert [x.rule_id for x in f] == ["zap:10038", "zap:90003"] and f[0].confidence == "low"
+
+def test_zap_garbage_output_is_an_error_not_zero_findings():
+    import pytest
+    with pytest.raises(RuntimeError):
+        ZAP().parse("docker exploded", "http://t.example", "")

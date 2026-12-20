@@ -31,6 +31,7 @@ class Adapter:
     min_profile = "passive"            # passive | active_safe | advanced
     timeout = 300
     ok_codes = (0,)
+    out_name = "out.txt"
     categories: list[str] = []         # capability categories this tool covers (see coverage.py)
 
     def __init__(self):
@@ -53,10 +54,10 @@ class Adapter:
                 res.status, res.detail = "unavailable", "tool not installed and docker image unavailable"
                 return res
         tmp = tempfile.mkdtemp(prefix=f"aegis_{self.id}_")
-        outfile = os.path.join(tmp, "out.txt")
+        outfile = os.path.join(tmp, self.out_name)
         try:
             mnt = getattr(self, "out_mount", "/out")
-            cmd = self.command(target, outfile if not use_docker else f"{mnt}/out.txt", rps, profile)
+            cmd = self.command(target, outfile if not use_docker else f"{mnt}/{self.out_name}", rps, profile)
             if use_docker:
                 mounts = ["-v", f"{tmp}:{mnt}"]
                 if self.kind == "repo":
