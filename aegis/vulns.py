@@ -113,6 +113,7 @@ class CVE:
     severity: str
     summary: str
     kev: bool = False
+    fixed: bool | None = None      # OSV: a fixed version exists (updating resolves it); None = unknown
 
 
 def _sev(score: float | None) -> str:
@@ -121,10 +122,31 @@ def _sev(score: float | None) -> str:
     return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"
 
 
-def parse_nvd(data: dict) -> list[CVE]:
-    out = []
+def _bounded(cve: dict, vendor: str | None, product: str | None) -> bool:
+    """True if NVD's configuration for this product names a specific version or a version range.
+    CVEs listing the product with a bare '*' (any version) are real NVD data but are usually legacy/unscoped entries that
+    would flood the report, so they are counted separately and not listed."""
+    for conf in cve.get("configurations", []) or []:
+        for node in conf.get("nodes", []) or []:
+            for m in node.get("cpeMatch", []) or []:
+                if not m.get("vulnerable", True):
+                    continue
+                parts = str(m.get("criteria", "")).split(":")
+                if vendor and product and (len(parts) < 6 or parts[3] != vendor or parts[4] != product.replace("\\", "")):
+                    continue
+                if any(k in m for k in ("versionStartIncluding", "versionStartExcluding", "versionEndIncluding", "versionEndExcluding")) or (len(parts) > 5 and parts[5] not in ("*", "-")):
+                    return True
+    return False
+
+
+def parse_nvd(data: dict, vendor: str | None = None, product: str | None = None) -> tuple[list[CVE], int]:
+    """-> (version-scoped CVEs, number of unscoped 'any version' CVEs skipped). With no vendor/product nothing is filtered."""
+    out, unscoped = [], 0
     for v in data.get("vulnerabilities", []):
         c = v.get("cve", {})
+        if vendor and not _bounded(c, vendor, product):
+            unscoped += 1
+            continue
         score = None
         for key in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
             ms = c.get("metrics", {}).get(key)
@@ -133,10 +155,10 @@ def parse_nvd(data: dict) -> list[CVE]:
                 break
         desc = next((d["value"] for d in c.get("descriptions", []) if d.get("lang") == "en"), "")
         out.append(CVE(c.get("id", ""), score, _sev(score), desc[:200], bool(c.get("cisaExploitAdd"))))
-    return out
+    return out, unscoped
 
 
-async def nvd_cves(client: httpx.AsyncClient, cpe: str, api_key: str | None, pause: float) -> list[CVE]:
+async def nvd_cves(client: httpx.AsyncClient, cpe: str, api_key: str | None, pause: float) -> tuple[list[CVE], int]:
     params = {"cpeName": cpe, "isVulnerable": "", "resultsPerPage": "500"}
     headers = {"apiKey": api_key} if api_key else {}
     for attempt in range(4):
@@ -146,9 +168,10 @@ async def nvd_cves(client: httpx.AsyncClient, cpe: str, api_key: str | None, pau
             await asyncio.sleep(10 * (attempt + 1))
             continue
         if r.status_code == 404:
-            return []
+            return [], 0
         r.raise_for_status()
-        return parse_nvd(r.json())
+        p = cpe.split(":")
+        return parse_nvd(r.json(), p[3], p[4])
     raise RuntimeError("NVD rate limit / unavailable after retries (set NVD_API_KEY for a higher limit)")
 
 
@@ -163,13 +186,13 @@ async def nvd_findings(items: list[dict], asset: str, url: str, limit: int = 40,
         for it in items[:limit]:
             stats["queried"] += 1
             try:
-                cves = await nvd_cves(client, it["cpe"], key, pause)
+                cves, unscoped = await nvd_cves(client, it["cpe"], key, pause)
             except Exception as e:
                 stats["failed"] += 1
                 stats["errors"].append(f"{it['friendly']}: {type(e).__name__}: {str(e)[:80]}")
                 continue
             if cves:
-                findings.append(_finding(it, cves, asset, url))
+                findings.append(_finding(it, cves, asset, url, unscoped))
     finally:
         if own:
             await client.aclose()
@@ -177,7 +200,7 @@ async def nvd_findings(items: list[dict], asset: str, url: str, limit: int = 40,
     return findings, stats
 
 
-def _finding(it: dict, cves: list[CVE], asset: str, url: str) -> Finding:
+def _finding(it: dict, cves: list[CVE], asset: str, url: str, unscoped: int = 0) -> Finding:
     cves = sorted(cves, key=lambda c: (not c.kev, -(c.score or 0)))
     top = cves[0]
     nk = sum(c.kev for c in cves)
@@ -187,7 +210,7 @@ def _finding(it: dict, cves: list[CVE], asset: str, url: str) -> Finding:
     shown = ", ".join(f"{c.id} ({c.score if c.score is not None else 'n/a'}{', EXPLOITED' if c.kev else ''})" for c in cves[:6])
     return Finding(title=f"{it['name']} has {len(cves)} known vulnerabilities" + (f" ({nk} actively exploited)" if nk else ""), category="vulnerable-software",
                    severity=sev, asset=asset, url=url, source="aegis-vulns", rule_id=f"vuln:{it['cpe'].split(':')[4]}:{it['version']}",
-                   evidence=f"{it['cpe']} -> {len(cves)} CVEs per NVD. Highest: {shown}. {top.summary}", cve=[c.id for c in cves[:15]], kev=bool(nk),
+                   evidence=f"{it['cpe']} -> {len(cves)} CVEs per NVD. Highest: {shown}. {top.summary}" + (f" ({unscoped} further NVD entries list this product for any version and are not shown.)" if unscoped else ""), cve=[c.id for c in cves[:15]], kev=bool(nk),
                    confidence="medium", verification=V.LIKELY.value, cwe=["CWE-1104"],
                    impact="Attackers can use these public flaws against this software unless it is patched or the flaw does not apply to how it is configured.",
                    remediation=f"Update {it['friendly']} to the latest supported release, then re-run the audit. Check each CVE's affected configuration (NVD page) before assuming exposure.")
@@ -213,7 +236,8 @@ def parse_osv_vuln(v: dict) -> CVE:
     ds = v.get("database_specific", {}) or {}
     sev = str(ds.get("severity", "")).lower()
     sev = sev if sev in ("low", "medium", "high", "critical") else "medium"
-    return CVE(cve, score, sev, (v.get("summary") or v.get("details") or "")[:200])
+    fixed = any(e.get("fixed") for a in v.get("affected", []) or [] for r in a.get("ranges", []) or [] for e in r.get("events", []) or [])
+    return CVE(cve, score, sev, (v.get("summary") or v.get("details") or "")[:200], fixed=fixed)
 
 
 async def osv_findings(packages: list[dict], os_info: dict, asset: str, url: str, client: httpx.AsyncClient | None = None, max_details: int = 120) -> tuple[list[Finding], dict]:
@@ -236,8 +260,12 @@ async def osv_findings(packages: list[dict], os_info: dict, asset: str, url: str
                 if ids:
                     hits[(q["package"]["name"], q["version"])] = ids
         details: dict[str, CVE] = {}
-        todo = list({i for ids in hits.values() for i in ids})[:max_details]
-        sem = asyncio.Semaphore(6)
+        # fetch advisory details round-robin per package so every package is sampled (kernel packages can have 1000+ ids)
+        order, per_pkg = [], max(1, max_details // max(1, len(hits)))
+        for ids in hits.values():
+            order += ids[:per_pkg]
+        todo = list(dict.fromkeys(order))[:max_details]
+        sem = asyncio.Semaphore(8)
 
         async def one(vid):
             async with sem:
@@ -248,14 +276,24 @@ async def osv_findings(packages: list[dict], os_info: dict, asset: str, url: str
                 except httpx.HTTPError:
                     pass
         await asyncio.gather(*(one(v) for v in todo))
-        for (name, ver), ids in sorted(hits.items(), key=lambda kv: -len(kv[1]))[:60]:
-            cves = [details[i] for i in ids if i in details] or [CVE(i, None, "medium", "") for i in ids]
-            findings.append(Finding(title=f"Package {name} {ver} has {len(ids)} known security advisories", category="vulnerable-software",
-                                    severity=max((c.severity for c in cves), key=["low", "medium", "high", "critical"].index), asset=asset, url=url, source="aegis-vulns",
-                                    rule_id=f"vuln:pkg:{name}:{ver}", evidence=f"{eco} advisories (OSV): {', '.join(c.id for c in cves[:8])}", cve=[c.id for c in cves if c.id.startswith('CVE-')][:15],
+        unfixed_total = 0
+        for (name, ver), ids in sorted(hits.items(), key=lambda kv: -len(kv[1])):
+            known = [details[i] for i in ids if i in details]
+            fixable = [c for c in known if c.fixed]
+            unfixed_total += sum(1 for c in known if c.fixed is False)
+            if not fixable:
+                continue
+            cves = sorted(fixable, key=lambda c: ["low", "medium", "high", "critical"].index(c.severity), reverse=True)
+            note = f" (sampled {len(known)} of {len(ids)} advisories)" if len(known) < len(ids) else ""
+            findings.append(Finding(title=f"Package {name} {ver}: a security update is available ({len(fixable)} advisories fixed in a newer version)", category="vulnerable-software",
+                                    severity=cves[0].severity, asset=asset, url=url, source="aegis-vulns", rule_id=f"vuln:pkg:{name}:{ver}",
+                                    evidence=f"{eco} (OSV): {', '.join(c.id for c in cves[:8])}{note}", cve=[c.id for c in cves if c.id.startswith('CVE-')][:15],
                                     confidence="high", verification=V.CONFIRMED.value, cwe=["CWE-1104"],
-                                    impact="The installed package version is listed as affected in the distribution's security advisories (unless a fix is already installed under the same version).",
+                                    impact="A newer package version fixes these published advisories; this host is still running the affected version.",
                                     remediation="Update packages: `sudo apt update && sudo apt upgrade` (Debian/Ubuntu) or `apk upgrade` (Alpine), then reboot if the kernel/libc changed."))
+        findings.sort(key=lambda f: ["low", "medium", "high", "critical"].index(f.severity), reverse=True)
+        findings = findings[:60]
+        stats["unfixed_advisories_sampled"] = unfixed_total
         stats["advisory_hits"] = len(hits)
         stats["details_fetched"] = len(details)
     finally:
@@ -289,7 +327,7 @@ async def host_vulns(data: dict, offline_ok: bool = False) -> tuple[list[Finding
             fs, st = await osv_findings(pk, data.get("os") or {}, host, url)
             if st["errors"]:
                 return [], {"tool": "aegis-vulns", "status": "skipped", "detail": "; ".join(st["errors"]), "findings": 0}
-            return fs, {"tool": "aegis-vulns", "status": "ok", "detail": f"{st['packages']} packages checked against OSV ({st['ecosystem']}); {st.get('advisory_hits', 0)} have advisories", "findings": len(fs)}
+            return fs, {"tool": "aegis-vulns", "status": "ok", "detail": f"{st['packages']} packages checked against OSV ({st['ecosystem']}); {st.get('advisory_hits', 0)} have advisories ({len(fs)} with a fix available; ~{st.get('unfixed_advisories_sampled', 0)} sampled advisories have no fix released yet and are not listed)", "findings": len(fs)}
     except Exception as e:
         return [], {"tool": "aegis-vulns", "status": "failed", "detail": f"{type(e).__name__}: {str(e)[:150]} - software was NOT checked for known CVEs (offline?)", "findings": 0}
     return [], {"tool": "aegis-vulns", "status": "skipped", "detail": "unsupported report type", "findings": 0}
