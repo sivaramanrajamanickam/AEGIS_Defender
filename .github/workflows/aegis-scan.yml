@@ -8,8 +8,10 @@ on:
       url: {description: "Target URL (https://client.example)", required: true}
       authorised_by: {description: "Who authorised the test (client name/contact)", required: true}
       statement: {description: "Authorisation reference (contract/email + date)", required: true}
-      profile: {description: "passive | active_safe", default: active_safe, required: true}
+      profile: {description: "passive | active_safe | advanced (advanced = burst/rate-limit and failed-login tests plus input probes; needs approve_advanced)", default: active_safe, required: true}
       max_rps: {description: "Max requests per second", default: "5", required: true}
+      approve_advanced: {description: "Tick ONLY if the client agreed to Advanced testing (bursts of requests, a few failed logins with a made-up user, input probes)", type: boolean, default: false, required: false}
+      zap_active: {description: "ZAP ACTIVE attack scan (needs advanced + approve_advanced). It submits forms and sends attack payloads and can create junk data: ONLY on a test copy or with the client's written OK", type: boolean, default: false, required: false}
       crawl_pages: {description: "Max pages to crawl", default: "150", required: false}
       js_crawl: {description: "Also explore JavaScript-built pages with a headless browser (needed for React/Next.js/Vue sites)", type: boolean, default: true, required: false}
       test_username: {description: "Signed-in testing: the client's TEST account username (leave empty for no login). The PASSWORD is read from the repository secret AEGIS_TEST_PASSWORD", required: false}
@@ -58,6 +60,8 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           RPS: ${{ inputs.max_rps }}
           REPO_URL: ${{ inputs.repo_url }}
+          APPROVE_ADV: ${{ inputs.approve_advanced }}
+          ZAP_ACTIVE: ${{ inputs.zap_active }}
           PAGES: ${{ inputs.crawl_pages }}
           JS: ${{ inputs.js_crawl }}
           TEST_USER: ${{ inputs.test_username }}
@@ -69,6 +73,14 @@ jobs:
           ARGS=()
           if [ -n "$REPO_URL" ]; then ARGS+=(--repo /tmp/client_src); fi
           ARGS+=(--crawl-pages "${PAGES:-150}")
+          if [ "$PROFILE" = "advanced" ]; then
+            if [ "$APPROVE_ADV" != "true" ]; then echo "Profile 'advanced' needs the approve_advanced box ticked (client must have agreed)."; exit 2; fi
+            ARGS+=(--approve-advanced)
+          fi
+          if [ "$ZAP_ACTIVE" = "true" ]; then
+            if [ "$PROFILE" != "advanced" ] || [ "$APPROVE_ADV" != "true" ]; then echo "ZAP active scan needs profile=advanced AND approve_advanced ticked."; exit 2; fi
+            ARGS+=(--zap-active)
+          fi
           if [ "$JS" = "true" ]; then ARGS+=(--js-crawl); fi
           if [ -n "$TEST_USER" ]; then
             if [ "$ACCT_OK" != "true" ]; then echo "Tick 'accounts_authorised' to confirm the client supplied the test account."; exit 2; fi

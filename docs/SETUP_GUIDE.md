@@ -110,7 +110,7 @@ Limits: this is a point-in-time check. It does not watch behaviour over time (us
 1. GitHub repo > **Actions** > **AEGIS assessment (manual)** > **Run workflow**.
 2. Enter the client URL, who authorised it, and the reference. Run.
 3. When it is green, open the run and download the **report artifact**.
-This runs ZAP, Nuclei, Nmap, testssl and the AEGIS checks on GitHub's machines. Repo must be **private** for client work.
+This runs ZAP, Nuclei, Nmap, testssl and the AEGIS checks on GitHub's machines. Signed-in testing, the browser login, Advanced depth and the ZAP active scan are inputs of the same form (Advanced and ZAP active each need their own approval tick; use them only with the client's agreement, ZAP active only on a test copy or with written OK). The test account's password comes from the repository secret `AEGIS_TEST_PASSWORD`. Repo must be **private** for client work.
 
 ---
 ## Part 5 - Staying up to date
