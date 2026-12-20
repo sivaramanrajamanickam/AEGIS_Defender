@@ -257,9 +257,32 @@ class ZAP(Adapter):
     out_name = "zap-report.json"
     keep_binary_in_docker = True     # image has no ENTRYPOINT: the command must name zap-baseline.py
 
+    auth_headers: dict = {}          # set by the pipeline for a signed-in scan: {"Cookie": "...", "Authorization": "..."} - memory only
+    active = False                   # True: zap-full-scan (attacks forms/parameters) - only with explicit approval
+
+    # never let ZAP's spider press these (it would log itself out or change data)
+    EXCLUDE = r".*(log-?out|sign-?out|signoff|logoff|delete|remove|destroy|unsubscribe|deactivate|cancel|revoke|purge|wipe|uninstall|reset|checkout|add-?to-?cart|/pay).*"
+
+    @classmethod
+    def zap_options(cls, headers: dict) -> str:
+        """ZAP 'replacer' rules add the session to every request; 'globalexcludeurl' keeps it away from logout/delete links."""
+        o = []
+        for i, (k, v) in enumerate(headers.items()):
+            v = v.replace("; ", ";")
+            o += [f"-config replacer.full_list({i}).description=aegis{i}", f"-config replacer.full_list({i}).enabled=true",
+                  f"-config replacer.full_list({i}).matchtype=REQ_HEADER", f"-config replacer.full_list({i}).matchstr={k}",
+                  f"-config replacer.full_list({i}).regex=false", f"-config replacer.full_list({i}).replacement={v}"]
+        o += [f"-config globalexcludeurl.url_list.url(0).regex={cls.EXCLUDE}", "-config globalexcludeurl.url_list.url(0).enabled=true"]
+        return " ".join(o)
+
     def command(self, target, outfile, rps, profile):
         rep = os.path.basename(outfile) if outfile.startswith("/zap/wrk") else outfile
-        return ["zap-baseline.py", "-t", target, "-J", rep, "-I", "-m", "5"]
+        script = "zap-full-scan.py" if self.active else "zap-baseline.py"
+        cmd = [script, "-t", target, "-J", rep, "-I", "-m", "10" if self.active else "5"]
+        if self.active:
+            cmd += ["-T", "30"]
+        cmd += ["-z", self.zap_options(self.auth_headers)]
+        return cmd
 
     def parse(self, raw, target, file_text):
         out = []

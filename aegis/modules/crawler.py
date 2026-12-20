@@ -12,6 +12,7 @@ live site:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import time
@@ -135,6 +136,7 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
     seen: set[str] = set()
     variants: Counter = Counter()
     queue: list[tuple[str, int]] = []
+    slowdowns = misses = 0          # server-protection brake: 429/503 answers and consecutive failures
 
     def enqueue(u: str, depth: int, via_link=True):
         try:
@@ -199,6 +201,24 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
             continue
         if r is None:
             res.errors += 1
+            misses += 1
+            if misses >= 8:
+                res.limit_hit = "target stopped responding (8 failures in a row) - crawl stopped so as not to harm the site"
+                break
+            continue
+        misses = 0
+        if r.status_code in (429, 503):
+            slowdowns += 1
+            if slowdowns >= 5:
+                res.limit_hit = f"server answered HTTP {r.status_code} five times (asking clients to slow down) - crawl stopped so as not to harm the site"
+                break
+            try:
+                wait = min(30.0, float(r.headers.get("retry-after", "")))
+            except ValueError:
+                wait = 2.0 * slowdowns
+            await asyncio.sleep(wait)
+            aud.g.scope.max_rps = max(0.5, aud.g.scope.max_rps / 2)       # halve the request rate for the rest of the scan
+            res.skipped["pages that answered 429/503"] += 1
             continue
         ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
         info = {"status": r.status_code, "depth": depth, "ctype": ctype, "size": len(r.content), "title": "", "cache": r.headers.get("cache-control", ""), "final_url": str(r.url) if str(r.url) != url else ""}

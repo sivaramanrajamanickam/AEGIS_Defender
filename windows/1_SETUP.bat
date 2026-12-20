@@ -41,7 +41,7 @@ if not exist ".venv\Scripts\python.exe" (
 )
 echo  Installing AEGIS and its libraries ^(a few minutes the first time^)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip >nul 2>&1
-".venv\Scripts\python.exe" -m pip install -e . || goto :fail
+".venv\Scripts\python.exe" -m pip install -e ".[browser]" || goto :fail
 echo  [OK] AEGIS installed
 
 rem --- 3. Access token for the dashboard ------------------------------------

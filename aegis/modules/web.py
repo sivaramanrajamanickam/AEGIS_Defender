@@ -271,10 +271,28 @@ class WebAuditor:
             return
         res = await crawler.crawl(self, self.client, [self.base + "/"], "anonymous", o["max_pages"], o["max_depth"], o["max_seconds"])
         self.crawl_res = res
+        js_note = await self._js_pass(res, "anonymous", None)
         self.findings += crawler.analyse(self, res)
         self.findings += await crawler.scan_scripts(self, self.client, res)
-        self.details["crawl"] = res.summary()
+        self.details["crawl"] = res.summary() + js_note
         self._crawl_assets(res, "anonymous")
+
+    async def _js_pass(self, res, label, session) -> str:
+        """Optional browser pass over an existing crawl. Never silent: returns a sentence for the report either way."""
+        if not self.crawl_opts.get("js"):
+            return ""
+        from . import jscrawl
+        ok, why = jscrawl.available()
+        if not ok:
+            return f" | JavaScript crawl NOT performed: {why}"
+        cookies = {c.name: c.value for c in session.client.cookies.jar} if session and session.client else None
+        hdr = {k: v for k, v in session.client.headers.items() if k.lower() == "authorization"} if session and session.client else None
+        try:
+            st = await jscrawl.render_crawl(self, res, cookies, hdr, label, self.crawl_opts.get("js_pages", 40))
+        except Exception as e:
+            return f" | JavaScript crawl NOT performed: {type(e).__name__}: {str(e)[:160]}"
+        return (f" | browser pass: {st['rendered']} pages rendered, {st['new_pages']} extra pages found, {len(st['api_calls'])} background API calls seen; "
+                f"blocked {st['blocked_writes']} write requests, {st['blocked_out_of_scope']} out-of-scope, {st['blocked_unsafe']} logout/delete-style navigations")
 
     def _crawl_assets(self, res, label):
         self.assets.append({"type": "crawl_summary", "value": label, "pages": len(res.pages), "forms": len(res.forms), "limit": res.limit_hit,
@@ -303,12 +321,13 @@ class WebAuditor:
                 continue
             self.findings += auth.cookie_findings(self, s)
             res = await crawler.crawl(self, s.client, [s.landing, self.base + "/"], f"logged in as {acct.label}", o["max_pages"], o["max_depth"], o["max_seconds"], extra_seed_sources=False)
+            js_note = await self._js_pass(res, f"logged in as {acct.label}", s)
             self.findings += crawler.analyse(self, res, authenticated=True)
             self.findings += await crawler.scan_scripts(self, s.client, res)
             self.findings += auth.cache_findings(self, res)
             self._auth[acct.label] = (s, res)
             self._crawl_assets(res, f"logged in as {acct.label}")
-            self.details["authenticated"] = (self.details.get("authenticated", "") + f"[{acct.label}] {s.detail} | {res.summary()}  ").strip()
+            self.details["authenticated"] = (self.details.get("authenticated", "") + f"[{acct.label}] {s.detail} | {res.summary()}{js_note}  ").strip()
         for label, (s, res) in self._auth.items():
             self.findings += await auth.anonymous_exposure(self, anon, res, label)
         if len(self._auth) >= 2:
@@ -328,6 +347,34 @@ class WebAuditor:
             self.findings += fs
             n += len(probes.targets(res))
         self.details["param-probes"] = f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test"
+
+    async def fresh_headers(self) -> tuple[dict, str]:
+        """A NEW login for the first working account, as request headers for an external scanner (ZAP).
+        The audit's own session may already be logged out by the logout test. Returns ({}, reason) when impossible.
+        Costs one more login attempt for an account that already logged in successfully."""
+        from . import auth
+        if not self.auth_cfg or not self._auth:
+            return {}, "no account logged in successfully"
+        label = next(iter(self._auth))
+        acct = next(a for a in self.auth_cfg.accounts if a.label == label)
+        anon_forms = self.crawl_res.forms if self.crawl_res else []
+        s = await auth.login(self, self.auth_cfg, acct, anon_forms)
+        try:
+            if not s.ok:
+                return {}, f"re-login for '{label}' failed: {s.detail}"
+            hdr = {}
+            ck = ";".join(f"{c.name}={c.value}" for c in s.client.cookies.jar)
+            if ck:
+                hdr["Cookie"] = ck
+            for k, v in s.client.headers.items():
+                if k.lower() == "authorization":
+                    hdr["Authorization"] = v
+                elif k.lower() == "cookie":                      # operator-supplied session cookie
+                    hdr["Cookie"] = (hdr.get("Cookie", "") + ";" + v.replace("; ", ";")).strip(";")
+            return hdr, label
+        finally:
+            if s.client:
+                await s.client.aclose()
 
     async def _finish_auth(self):
         """Run last: logging out ends the test account's session."""

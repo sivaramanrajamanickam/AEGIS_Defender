@@ -1,0 +1,17 @@
+name: ZAP signed-in scan verification
+# Proves ZAP really receives the logged-in session and avoids logout/delete links. Uses only AEGIS's own local test app.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  zap-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[dev]"
+      - run: docker pull ghcr.io/zaproxy/zaproxy:stable
+      - run: python tests/live_zap_auth.py

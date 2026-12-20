@@ -66,6 +66,8 @@ class ScanReq(BaseModel):
     accounts_authorised: bool = False       # operator confirms the client supplied these accounts for testing
     login_url: str = ""
     login_mode: str = "form"
+    js_crawl: bool = False                  # also explore JavaScript-built pages with a headless browser (needs Playwright)
+    zap_active: bool = False                # ZAP full active attack scan (advanced + approval only)
 
 
 @app.middleware("http")
@@ -97,6 +99,8 @@ def tools():
 @app.post("/api/scans", dependencies=[Depends(auth)])
 async def start(req: ScanReq):
     from urllib.parse import urlparse
+    if req.zap_active and not (req.profile == "advanced" and req.advanced_approved):
+        raise HTTPException(400, "ZAP active scanning needs the Advanced depth and the approval tick box: it submits forms and sends attack payloads, so use it on a test copy or with the client's explicit OK.")
     auth_cfg = None
     if req.accounts:
         if not req.accounts_authorised:
@@ -124,7 +128,7 @@ async def start(req: ScanReq):
     async def job():
         try:
             holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, enrich=not req.offline, progress=note,
-                                       crawl={"enabled": req.crawl, "max_pages": req.max_pages, "max_depth": req.max_depth}, auth_cfg=auth_cfg)
+                                       crawl={"enabled": req.crawl, "max_pages": req.max_pages, "max_depth": req.max_depth, "js": req.js_crawl}, auth_cfg=auth_cfg, zap_active=req.zap_active)
         except Exception as e:
             PROGRESS.setdefault(tid, []).append({"t": time.time(), "tool": "pipeline", "msg": f"FAILED: {e}"})
     task = asyncio.create_task(job())

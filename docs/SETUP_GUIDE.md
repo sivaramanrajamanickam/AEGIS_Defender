@@ -48,6 +48,13 @@ Passwords stay in memory for that scan only. They are never saved, never in repo
 
 **Advanced depth** also sends harmless test values to the parameters it found (a quote character, a marker string, an external address) to see whether the page reflects input un-encoded, prints a database error, or redirects anywhere. GET requests only; nothing is written to the site. It needs the approval tick box.
 
+**JavaScript sites (React, Vue, Angular, "single-page" apps).** Ordinary crawling cannot see links that JavaScript builds after the page loads. Tick "Also explore JavaScript-built pages" (command line: `--js-crawl`). AEGIS then opens pages in a real headless browser (Edge or Chrome that is already on the PC; `1_SETUP.bat` installs the small Playwright helper) and records the rendered links, forms and the background API calls the page makes. The browser is read-only by construction: every request is checked against the scope, and any POST/PUT/PATCH/DELETE is blocked and counted in the report, so the site's scripts cannot change client data while AEGIS watches.
+
+**ZAP, signed in.** If you give test accounts and ZAP is installed (Docker), AEGIS logs in once more and hands the session to ZAP, so its spider and passive checks run as that user. ZAP is told never to touch logout, delete, cancel or pay links. The report line for ZAP says "signed in as 'user'" or "NOT signed in (reason)". The session is never written to disk or reports.
+**ZAP active attack scan (optional, Advanced only).** Tick "ZAP ACTIVE attack scan" (`--zap-active`). ZAP then submits forms and sends attack payloads to find injection, XSS and more. This can create junk records or trigger e-mails: use it only on a **test or staging copy**, or with the client's written OK for the live site. Take a backup first.
+
+**Safety brake.** If the site answers "slow down" (HTTP 429/503) or stops responding, AEGIS halves its request rate, waits, and stops the crawl after repeated warnings. The report says so.
+
 What this does **not** do: it does not click buttons, fill forms, upload files, test checkout or other business logic, or find pages that only appear through JavaScript. Those need a human tester. The coverage table in each report says so.
 
 ### Reading the Fix list

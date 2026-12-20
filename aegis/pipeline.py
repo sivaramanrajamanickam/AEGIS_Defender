@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from urllib.parse import urlparse
 
@@ -61,7 +62,7 @@ class ResourceMonitor:
 async def run_scan(store: Store, target_id: str, profile: str | None = None, repo: str | None = None,
                    tools: list[str] | None = None, max_parallel: int = 2, suppressions: list[dict] | None = None,
                    scan_id: str | None = None, enrich: bool = True, progress=None,
-                   crawl: dict | None = None, auth_cfg=None) -> str:
+                   crawl: dict | None = None, auth_cfg=None, zap_active: bool = False) -> str:
     tgt = store.get_target(target_id)
     guard = guard_for_target(store, tgt)
     auth_profile = guard.auth.profile
@@ -69,7 +70,7 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
     if PROFILE_ORDER[profile] > PROFILE_ORDER[auth_profile]:
         raise ScopeError(f"Requested profile {profile!r} exceeds authorised profile {auth_profile!r}")
     params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or [], "enrich": enrich,
-              "crawl": crawl or {}, "auth": auth_cfg.public() if auth_cfg else None}   # credentials are NEVER stored: only account labels
+              "crawl": crawl or {}, "auth": auth_cfg.public() if auth_cfg else None, "zap_active": zap_active}   # credentials are NEVER stored: only account labels
 
     resumed = scan_id is not None
     with store.session() as s:
@@ -90,6 +91,8 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
     tool_summary: list[dict] = []
     web_checks: list[dict] = []
     assets: list[dict] = []
+    zap_headers: dict = {}
+    zap_auth_note = ""
 
     try:
         # ---- built-in web audit ------------------------------------------------
@@ -114,6 +117,11 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
                                     findings=len(wa.findings), raw_output=blob, version="aegis"))
                 s.commit()
             note("aegis-web", f"done: {len(wa.findings)} findings, {len(err)} check errors")
+            want_zap = "zap" in (tools if tools is not None else ADAPTERS.keys()) and PROFILE_ORDER[profile] >= PROFILE_ORDER["active_safe"]
+            if auth_cfg and want_zap:
+                zap_headers, who = await wa.fresh_headers()
+                zap_auth_note = f" - signed in as '{who}'" if zap_headers else f" - NOT signed in ({who}); only the public part was scanned by ZAP"
+                note("zap", "signed-in session prepared" if zap_headers else f"running without login: {who}")
 
         # ---- external tools ----------------------------------------------------
         host = urlparse(tgt.url).hostname
@@ -148,10 +156,21 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
             else:
                 target = tgt.url
                 guard.check_url(target, tid)
+            if tid == "zap":
+                ad.auth_headers = zap_headers
+                ad.active = bool(zap_active and profile == "advanced")
             async with sem:
                 await mon.wait_for_capacity()
                 note(tid, "running")
                 res = await ad.run(target, rps=guard.scope.max_rps, profile=profile)
+            if tid == "zap":
+                from .modules.auth import scrub
+                sec = [v for v in zap_headers.values()] + [p for v in zap_headers.values() for p in re.split(r"[;=]", v) if len(p) >= 8] + (auth_cfg.secrets() if auth_cfg else [])
+                res.raw, res.detail = scrub(res.raw or "", sec), scrub(res.detail or "", sec)
+                for f in res.findings:
+                    for k in ("evidence", "description", "url", "title"):
+                        setattr(f, k, scrub(getattr(f, k) or "", sec))
+                res.detail = (res.detail or f"{len(res.findings)} findings") + ("; ACTIVE attack scan" if ad.active else "; passive baseline + spider") + zap_auth_note
             # scope filter on discovered assets: never keep/expand out-of-scope hosts
             kept = []
             for a in res.assets:
@@ -237,4 +256,4 @@ async def resume_scan(store: Store, scan_id: str) -> str:
     params = json.loads(sc.params_json or "{}")
     return await run_scan(store, sc.target_id, profile=sc.profile, repo=params.get("repo"), tools=params.get("tools"),
                           max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id, enrich=params.get("enrich", True),
-                          crawl=params.get("crawl"))   # credentials are not stored, so a resumed scan cannot be authenticated
+                          crawl=params.get("crawl"), zap_active=params.get("zap_active", False))   # credentials are not stored, so a resumed scan cannot be authenticated

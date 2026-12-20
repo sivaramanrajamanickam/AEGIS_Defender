@@ -194,3 +194,139 @@ def test_api_requires_confirmation_for_accounts(monkeypatch, tmp_path):
             "accounts": [{"label": "user", "username": "a", "password": "supersecret1"}]}
     r = c.post("/api/scans", json=body, headers={"Authorization": "Bearer t"})
     assert r.status_code == 400 and "supersecret1" not in r.text
+
+
+# ------------------------------------------------------------------ brake, browser pass, ZAP hand-off ---
+class Busy(BaseHTTPRequestHandler):
+    hits = []
+    def log_message(self, *a): pass
+    def do_GET(self):
+        Busy.hits.append(self.path)
+        if self.path == "/":
+            body = b"<html>" + b"".join(b'<a href="/p%d">p</a>' % i for i in range(30)) + b"</html>"
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body); return
+        self.send_response(429); self.send_header("Retry-After", "0"); self.end_headers()
+
+
+def test_crawl_stops_when_server_says_slow_down():
+    Busy.hits = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    g = guard("active_safe")
+    wa = asyncio.run(WebAuditor(g, f"http://127.0.0.1:{srv.server_port}", "active_safe").run())
+    srv.shutdown()
+    d = next(c for c in wa.checks if c.id == "crawl").detail
+    assert "STOPPED" in d and "slow down" in d
+    assert g.scope.max_rps < 500                                    # request rate was reduced
+    assert len([h for h in Busy.hits if h.startswith("/p")]) <= 12   # and it did not keep hammering
+
+
+class Spa(BaseHTTPRequestHandler):
+    hits = []
+    def log_message(self, *a): pass
+    def _s(self, body, ct="text/html"):
+        self.send_response(200); self.send_header("Content-Type", ct); self.end_headers(); self.wfile.write(body.encode())
+    def do_GET(self):
+        Spa.hits.append("GET " + self.path)
+        if self.path == "/":
+            return self._s("<html><title>spa</title><div id=app></div><script>"
+                           "document.getElementById('app').innerHTML='<a href=\"/hidden-page\">hidden</a> <a href=\"/logout\">out</a>';"
+                           "fetch('/api/data').then(r=>r.text());"
+                           "fetch('/api/write',{method:'POST',body:'x'});"
+                           "fetch('http://elsewhere.invalid/track');"
+                           "</script></html>")
+        if self.path == "/hidden-page": return self._s("<html><title>Hidden</title>only reachable through JavaScript</html>")
+        if self.path == "/api/data": return self._s('{"ok":1}', "application/json")
+        self.send_response(404); self.end_headers()
+    def do_POST(self):
+        Spa.hits.append("POST " + self.path); self.send_response(200); self.end_headers()
+
+
+def _have_browser():
+    from aegis.modules import jscrawl
+    if not jscrawl.available()[0]: return False
+    try:
+        async def t():
+            from playwright.async_api import async_playwright
+            async with async_playwright() as pw:
+                b = await jscrawl._launch(pw); await b.close()
+        asyncio.run(t()); return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_browser_pass_finds_js_pages_and_blocks_writes():
+    Spa.hits = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Spa)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    plain = run(base, profile="active_safe")
+    assert not any(a["value"].endswith("/hidden-page") for a in plain.assets if a["type"] == "page")   # plain HTML crawl cannot see it
+    Spa.hits = []
+    wa = run(base, profile="active_safe", crawl={"js": True})
+    srv.shutdown()
+    pages = {a["value"]: a for a in wa.assets if a["type"] == "page"}
+    assert any(u.endswith("/hidden-page") for u in pages), "browser pass did not find the JavaScript-built link"
+    assert any(a["type"] == "endpoint" and a["value"].endswith("/api/data") for a in wa.assets)
+    assert "POST /api/write" not in Spa.hits, "browser was allowed to send a write request"
+    assert "GET /logout" not in Spa.hits and not any("elsewhere" in h for h in Spa.hits)
+    d = next(c for c in wa.checks if c.id == "crawl").detail
+    assert "browser pass" in d and "blocked 1 write" in d, d
+
+
+def test_browser_pass_missing_is_reported(monkeypatch, app):
+    from aegis.modules import jscrawl
+    monkeypatch.setattr(jscrawl, "async_playwright", None)
+    wa = run(app, profile="active_safe", crawl={"js": True})
+    assert "JavaScript crawl NOT performed" in next(c for c in wa.checks if c.id == "crawl").detail
+
+
+def test_fresh_headers_and_zap_command(app):
+    from aegis.adapters.tools import ZAP
+    cfg = AuthConfig([Account("user", "alice", "alicepass-9X")])
+    g = guard("active_safe")
+    wa = WebAuditor(g, app, "active_safe", auth_cfg=cfg)
+    asyncio.run(wa.run())
+    hdr, who = asyncio.run(wa.fresh_headers())
+    assert who == "user" and "SID=" in hdr["Cookie"]
+    z = ZAP(); z.auth_headers = hdr
+    cmd = z.command("http://x", "/zap/wrk/zap-report.json", 5, "active_safe")
+    assert cmd[0] == "zap-baseline.py" and "-z" in cmd and "replacer.full_list(0).replacement=SID=" in cmd[-1]
+    assert "globalexcludeurl" in cmd[-1] and "log-?out" in cmd[-1]
+    z.active = True
+    assert z.command("http://x", "r.json", 5, "advanced")[0] == "zap-full-scan.py"
+    assert "alicepass-9X" not in cmd[-1]
+
+
+def test_zap_active_refused_without_approval(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from aegis import api
+    from aegis.db import Store
+    monkeypatch.setattr(api, "store", Store(f"sqlite:///{tmp_path/'z.db'}")); monkeypatch.setattr(api, "TOKEN", "t")
+    r = TestClient(api.app).post("/api/scans", json={"url": "http://127.0.0.1:9", "authorised_by": "x", "statement": "written permission ref 1234", "profile": "active_safe", "zap_active": True},
+                                 headers={"Authorization": "Bearer t"})
+    assert r.status_code == 400 and "Advanced" in r.text
+
+
+def test_pipeline_hands_session_to_zap_and_scrubs(app, store, monkeypatch):
+    from aegis.adapters import ADAPTERS
+    from aegis.adapters.base import AdapterResult
+    from aegis.models import Finding
+    from aegis.pipeline import register_target, run_scan
+    seen = {}
+    async def fake_run(self, target, rps=5.0, profile="passive", workdir=None):
+        seen["headers"], seen["cmd"] = dict(self.auth_headers), self.command(target, "/zap/wrk/z.json", rps, profile)
+        ck = self.auth_headers["Cookie"]
+        return AdapterResult(tool="zap", status="ok", raw=f"spider used {ck}", findings=[Finding(title="x", category="c", severity="low", asset="a", source="zap", evidence=f"sent {ck}")])
+    monkeypatch.setattr(ADAPTERS["zap"], "run", fake_run)
+    sc = Scope(include_hosts=["127.0.0.1"], allow_private_ips=True, max_rps=500)
+    a = Authorisation("Test Client", "Lab authorisation TEST-003 for zap hand-off test", time.time() + 3600, "active_safe")
+    tid = register_target(store, app, sc, a)
+    cfg = AuthConfig([Account("user", "alice", "alicepass-9X")])
+    sid = asyncio.run(run_scan(store, tid, tools=["zap"], enrich=False, auth_cfg=cfg))
+    assert "SID=" in seen["headers"]["Cookie"] and seen["cmd"][0] == "zap-baseline.py"
+    ex = {t.tool: t for t in store.tool_execs(sid)}["zap"]
+    ck = seen["headers"]["Cookie"]
+    assert ck not in (ex.raw_output or "") and ck not in (ex.findings_json or "") and "signed in as 'user'" in ex.detail
+    assert "alicepass-9X" not in json.dumps(store.get_scan(sid).params_json)

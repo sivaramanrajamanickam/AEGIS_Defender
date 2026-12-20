@@ -36,6 +36,8 @@ def cmd_scan(a):
                   allow_private_ips=a.allow_private)
     auth = Authorisation(authorised_by=a.authorised_by, statement=a.statement, expires_at=time.time() + a.days * 86400,
                          profile=a.profile, advanced_approved=a.approve_advanced)
+    if a.zap_active and not (a.profile == "advanced" and a.approve_advanced):
+        print("REFUSED: --zap-active needs --profile advanced --approve-advanced.", file=sys.stderr); return 2
     auth_cfg = None
     if a.account:
         import getpass, os
@@ -63,7 +65,7 @@ def cmd_scan(a):
     sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None,
                                max_parallel=a.parallel, enrich=not a.offline,
                                progress=lambda t, m: print(f"[{t}] {m}", flush=True),
-                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth}, auth_cfg=auth_cfg))
+                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl}, auth_cfg=auth_cfg, zap_active=a.zap_active))
     out = a.out or f"aegis_{sid}.html"
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
     open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
@@ -165,6 +167,8 @@ def main(argv=None):
     s.add_argument("--no-crawl", action="store_true", help="Do not follow links (home page + known paths only)")
     s.add_argument("--crawl-pages", type=int, default=150, help="Max pages per crawl (default 150)"); s.add_argument("--crawl-depth", type=int, default=4)
     s.add_argument("--account", action="append", metavar="LABEL:USERNAME", help="Client-supplied TEST account, e.g. user:alice or admin:bob. Password from env AEGIS_PASS_<LABEL> or a prompt. Repeat for several roles.")
+    s.add_argument("--js-crawl", action="store_true", help="Also explore JavaScript-built pages with a headless browser (needs: pip install playwright)")
+    s.add_argument("--zap-active", action="store_true", help="ZAP full ACTIVE scan (attacks forms/parameters; needs --profile advanced --approve-advanced; use on a test copy)")
     s.add_argument("--accounts-authorised", action="store_true", help="Confirm the client supplied these accounts for testing")
     s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json"], default="form")
     s.set_defaults(f=cmd_scan)
