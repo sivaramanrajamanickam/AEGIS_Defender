@@ -10,6 +10,12 @@ on:
       statement: {description: "Authorisation reference (contract/email + date)", required: true}
       profile: {description: "passive | active_safe", default: active_safe, required: true}
       max_rps: {description: "Max requests per second", default: "5", required: true}
+      crawl_pages: {description: "Max pages to crawl", default: "150", required: false}
+      js_crawl: {description: "Also explore JavaScript-built pages with a headless browser (needed for React/Next.js/Vue sites)", type: boolean, default: true, required: false}
+      test_username: {description: "Signed-in testing: the client's TEST account username (leave empty for no login). The PASSWORD is read from the repository secret AEGIS_TEST_PASSWORD", required: false}
+      login_url: {description: "Signed-in testing: login page address, e.g. https://client.example/auth/login", required: false}
+      login_mode: {description: "Signed-in testing: form | browser | json (form switches to the browser by itself on JavaScript sites)", default: form, required: false}
+      accounts_authorised: {description: "Tick to confirm the client supplied this test account for this assessment and agreed to signed-in testing", type: boolean, default: false, required: false}
       repo_url: {description: "Optional: client source repo to clone for SAST/secrets/dependency scans (https URL; private repos need a PAT secret)", required: false}
 permissions:
   contents: read
@@ -21,7 +27,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
-      - run: pip install -e . semgrep
+      - run: |
+          pip install -e ".[browser]" semgrep
+          python -m playwright install --with-deps chromium
       - name: Install scanners
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq nmap
@@ -50,9 +58,24 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           RPS: ${{ inputs.max_rps }}
           REPO_URL: ${{ inputs.repo_url }}
+          PAGES: ${{ inputs.crawl_pages }}
+          JS: ${{ inputs.js_crawl }}
+          TEST_USER: ${{ inputs.test_username }}
+          LOGIN_URL: ${{ inputs.login_url }}
+          LOGIN_MODE: ${{ inputs.login_mode }}
+          ACCT_OK: ${{ inputs.accounts_authorised }}
+          AEGIS_PASS_USER: ${{ secrets.AEGIS_TEST_PASSWORD }}      # never printed, never stored by AEGIS
         run: |
           ARGS=()
           if [ -n "$REPO_URL" ]; then ARGS+=(--repo /tmp/client_src); fi
+          ARGS+=(--crawl-pages "${PAGES:-150}")
+          if [ "$JS" = "true" ]; then ARGS+=(--js-crawl); fi
+          if [ -n "$TEST_USER" ]; then
+            if [ "$ACCT_OK" != "true" ]; then echo "Tick 'accounts_authorised' to confirm the client supplied the test account."; exit 2; fi
+            if [ -z "$AEGIS_PASS_USER" ]; then echo "Add the repository secret AEGIS_TEST_PASSWORD (Settings > Secrets and variables > Actions) first."; exit 2; fi
+            ARGS+=(--account "user:$TEST_USER" --accounts-authorised --login-mode "${LOGIN_MODE:-form}")
+            if [ -n "$LOGIN_URL" ]; then ARGS+=(--login-url "$LOGIN_URL"); fi
+          fi
           aegis scan "$TARGET" --authorised-by "$BY" --statement "$STATEMENT" --profile "$PROFILE" --max-rps "$RPS" --days 1 --out report.html "${ARGS[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
