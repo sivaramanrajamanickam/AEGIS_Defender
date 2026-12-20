@@ -1,0 +1,1 @@
+{"Results":[{"Target":"package-lock.json","Vulnerabilities":[{"VulnerabilityID":"CVE-2021-23337","PkgName":"lodash","InstalledVersion":"4.17.15","FixedVersion":"4.17.21","Severity":"HIGH","Title":"command injection","CweIDs":["CWE-77"],"CVSS":{"nvd":{"V3Score":7.2}}}]}]}

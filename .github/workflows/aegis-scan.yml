@@ -1,0 +1,64 @@
+name: AEGIS assessment (manual)
+# Runs a full AEGIS assessment on a GitHub runner so the heavy tools
+# (nuclei, nmap, ZAP, trivy, semgrep...) do not load your laptop.
+# ONLY run against systems you are authorised to test. Inputs are recorded in the report/audit log.
+on:
+  workflow_dispatch:
+    inputs:
+      url: {description: "Target URL (https://client.example)", required: true}
+      authorised_by: {description: "Who authorised the test (client name/contact)", required: true}
+      statement: {description: "Authorisation reference (contract/email + date)", required: true}
+      profile: {description: "passive | active_safe", default: active_safe, required: true}
+      max_rps: {description: "Max requests per second", default: "5", required: true}
+      repo_url: {description: "Optional: client source repo to clone for SAST/secrets/dependency scans (https URL; private repos need a PAT secret)", required: false}
+permissions:
+  contents: read
+jobs:
+  assess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e . semgrep
+      - name: Install scanners
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nmap
+          # Go-based tools (pinned via @latest; for strict reproducibility replace with fixed versions)
+          go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+          go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+          go install github.com/zricethezav/gitleaks/v8@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          git clone --depth 1 https://github.com/testssl/testssl.sh /opt/testssl && sudo ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh
+          nuclei -update-templates -silent || true
+          docker pull ghcr.io/zaproxy/zaproxy:stable
+      - name: Tool health (installed AND executing)
+        run: aegis tools
+      - name: Clone client source (optional)
+        if: ${{ inputs.repo_url != '' }}
+        env: {REPO_URL: "${{ inputs.repo_url }}"}
+        run: git clone --depth 50 -- "$REPO_URL" /tmp/client_src
+      - name: Run assessment
+        env:
+          TARGET: ${{ inputs.url }}
+          BY: ${{ inputs.authorised_by }}
+          STATEMENT: ${{ inputs.statement }}
+          PROFILE: ${{ inputs.profile }}
+          RPS: ${{ inputs.max_rps }}
+          REPO_URL: ${{ inputs.repo_url }}
+        run: |
+          ARGS=()
+          if [ -n "$REPO_URL" ]; then ARGS+=(--repo /tmp/client_src); fi
+          aegis scan "$TARGET" --authorised-by "$BY" --statement "$STATEMENT" --profile "$PROFILE" --max-rps "$RPS" --days 1 --out report.html "${ARGS[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aegis-report
+          path: |
+            report.html
+            report.json
+            report.csv
+            aegis.db
+          retention-days: 14

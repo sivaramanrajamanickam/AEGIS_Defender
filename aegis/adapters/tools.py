@@ -1,0 +1,278 @@
+"""Concrete tool adapters. Each parses the tool's machine-readable output into Findings/assets."""
+from __future__ import annotations
+
+import json
+from defusedxml import ElementTree as ET   # tool output is untrusted: block XXE/entity bombs
+from urllib.parse import urlparse
+
+from ..models import Finding, Verification, Confidence
+from .base import Adapter
+
+SEV = {"critical": "critical", "high": "high", "medium": "medium", "low": "low", "info": "info",
+       "informational": "info", "unknown": "info", "error": "high", "warning": "medium",
+       "warn": "medium", "ok": "info"}
+
+
+def _host(t: str) -> str:
+    return urlparse(t).hostname or t
+
+
+def _jsonl(text: str):
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+
+class Subfinder(Adapter):
+    id, kind, timeout = "subfinder", "domain", 180
+    categories = ["recon-subdomains"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["subfinder", "-d", target, "-silent", "-oJ", "-rl", str(max(1, int(rps * 10)))]
+
+    def parse(self, raw, target, file_text):
+        assets = [{"type": "subdomain", "value": d["host"], "source": d.get("source", "")} for d in _jsonl(raw)]
+        return [], assets
+
+
+class HttpxPD(Adapter):
+    id, kind, timeout = "httpx_pd", "url", 120
+    categories = ["recon-http", "tech-fingerprint"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["httpx", "-u", target, "-json", "-silent", "-tech-detect", "-title", "-web-server",
+                "-status-code", "-rl", str(max(1, int(rps)))]
+
+    def parse(self, raw, target, file_text):
+        assets = []
+        for d in _jsonl(raw):
+            assets.append({"type": "http_service", "value": d.get("url", target), "status": d.get("status_code"),
+                           "title": d.get("title", ""), "tech": d.get("tech", []), "server": d.get("webserver", "")})
+        return [], assets
+
+
+class Nuclei(Adapter):
+    id, kind, timeout, min_profile = "nuclei", "url", 900, "active_safe"
+    categories = ["web-known-vulns", "web-misconfig", "exposed-panels", "cve-detection"]
+
+    def command(self, target, outfile, rps, profile):
+        cmd = ["nuclei", "-u", target, "-jsonl", "-silent", "-rl", str(max(1, int(rps))), "-c", "10",
+               "-timeout", "10", "-severity", "info,low,medium,high,critical",
+               "-etags", "dos,fuzz,intrusive,bruteforce,rce-active"]
+        if profile != "advanced":
+            cmd += ["-exclude-tags", "intrusive,dos,fuzz,bruteforce"]
+        return cmd
+
+    def parse(self, raw, target, file_text):
+        out = []
+        for d in _jsonl(raw):
+            info = d.get("info", {})
+            cls = info.get("classification") or {}
+            cve = cls.get("cve-id") or []
+            cwe = cls.get("cwe-id") or []
+            if isinstance(cve, str):
+                cve = [cve]
+            if isinstance(cwe, str):
+                cwe = [cwe]
+            ev = "\n".join(filter(None, [d.get("matched-at", ""), "; ".join(d.get("extracted-results") or []),
+                                          d.get("curl-command", "")]))
+            out.append(Finding(
+                title=info.get("name", d.get("template-id", "nuclei finding")),
+                category="known-vulnerability" if cve else "misconfiguration",
+                severity=SEV.get(str(info.get("severity", "info")).lower(), "info"),
+                asset=_host(d.get("host", target)), url=d.get("matched-at", target), source="nuclei",
+                evidence=ev, confidence=Confidence.HIGH.value if d.get("matcher-status") else Confidence.MEDIUM.value,
+                verification=Verification.LIKELY.value, description=info.get("description", ""),
+                remediation=info.get("remediation", ""), cwe=[str(c) for c in cwe], cve=[str(c).upper() for c in cve],
+                cvss=cls.get("cvss-score"), epss=cls.get("epss-score"), rule_id=f"nuclei:{d.get('template-id')}"))
+        return out, []
+
+
+class Nmap(Adapter):
+    id, kind, timeout, min_profile = "nmap", "domain", 600, "active_safe"
+    categories = ["network-ports"]
+    RISKY = {21: "FTP", 23: "Telnet", 25: "SMTP", 111: "RPC", 135: "MSRPC", 139: "NetBIOS", 445: "SMB",
+             1433: "MSSQL", 1521: "Oracle", 2375: "Docker API (unauthenticated)", 3306: "MySQL", 3389: "RDP",
+             5432: "PostgreSQL", 5900: "VNC", 6379: "Redis", 9200: "Elasticsearch", 11211: "Memcached",
+             27017: "MongoDB", 5984: "CouchDB", 2049: "NFS"}
+
+    def command(self, target, outfile, rps, profile):
+        return ["nmap", "-sV", "--top-ports", "1000", "-T3", "--max-rate", str(max(10, int(rps * 20))),
+                "-oX", outfile, "-Pn", target]
+
+    def parse(self, raw, target, file_text):
+        findings, assets = [], []
+        if not file_text.strip():
+            return findings, assets
+        root = ET.fromstring(file_text)
+        for h in root.findall("host"):
+            addr = (h.find("address").get("addr") if h.find("address") is not None else target)
+            for p in h.findall("ports/port"):
+                st = p.find("state")
+                if st is None or st.get("state") != "open":
+                    continue
+                port = int(p.get("portid"))
+                svc = p.find("service")
+                name = svc.get("name", "") if svc is not None else ""
+                ver = " ".join(filter(None, [svc.get("product"), svc.get("version")])) if svc is not None else ""
+                assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver})
+                if port in self.RISKY:
+                    findings.append(Finding(
+                        title=f"Exposed {self.RISKY[port]} service on port {port}", category="exposed-service",
+                        severity="high" if port in (23, 2375, 6379, 9200, 11211, 27017, 3389, 445, 5984) else "medium",
+                        asset=target, url=f"{addr}:{port}", source="nmap", rule_id=f"nmap:exposed-{port}",
+                        evidence=f"port {port}/{p.get('protocol')} open: {name} {ver}".strip(),
+                        confidence="high", verification=Verification.CONFIRMED.value,
+                        impact="Service reachable from the internet; databases/admin protocols should not be public.",
+                        remediation="Restrict with firewall/security-group to required source IPs or place behind VPN.",
+                        cwe=["CWE-284"]))
+        return findings, assets
+
+
+class Semgrep(Adapter):
+    id, kind, timeout, min_profile = "semgrep", "repo", 900, "passive"
+    ok_codes = (0, 1)
+    categories = ["sast"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["semgrep", "scan", "--config", "p/owasp-top-ten", "--config", "p/security-audit", "--json",
+                "--quiet", "--metrics", "off", target]
+
+    def parse(self, raw, target, file_text):
+        data = json.loads(raw[raw.index("{"):]) if "{" in raw else {}
+        out = []
+        for r in data.get("results", []):
+            x = r.get("extra", {})
+            meta = x.get("metadata", {})
+            cwe = meta.get("cwe", [])
+            cwe = [cwe] if isinstance(cwe, str) else list(cwe)
+            out.append(Finding(
+                title=r["check_id"].split(".")[-1].replace("-", " ").capitalize(), category="sast",
+                severity=SEV.get(str(x.get("severity", "INFO")).lower(), "info"),
+                asset=target, url=f"{r['path']}:{r['start']['line']}", source="semgrep",
+                evidence=x.get("lines", "")[:500], description=x.get("message", ""),
+                confidence=str(meta.get("confidence", "medium")).lower() if str(meta.get("confidence", "medium")).lower() in ("high", "medium", "low") else "medium",
+                verification=Verification.NEEDS_MANUAL.value, cwe=[c.split(":")[0] for c in cwe],
+                rule_id=f"semgrep:{r['check_id']}"))
+        return out, []
+
+
+class Gitleaks(Adapter):
+    id, kind, timeout = "gitleaks", "repo", 300
+    ok_codes = (0, 1)
+    categories = ["secrets"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["gitleaks", "detect", "--source", target, "--report-format", "json", "--report-path", outfile,
+                "--no-banner", "--redact"]
+
+    def parse(self, raw, target, file_text):
+        out = []
+        for d in (json.loads(file_text) if file_text.strip() else []):
+            out.append(Finding(
+                title=f"Hard-coded secret: {d.get('Description', d.get('RuleID'))}", category="secrets-exposure",
+                severity="high", asset=target, url=f"{d.get('File')}:{d.get('StartLine')}", source="gitleaks",
+                evidence=f"rule={d.get('RuleID')} commit={str(d.get('Commit', ''))[:10]} (value redacted)",
+                confidence="medium", verification=Verification.LIKELY.value,
+                impact="Anyone with repo access (or history) can use the credential.",
+                remediation="Revoke/rotate the credential, remove from history, move to a secrets manager.",
+                cwe=["CWE-798"], rule_id=f"gitleaks:{d.get('RuleID')}"))
+        return out, []
+
+
+class Trivy(Adapter):
+    id, kind, timeout = "trivy", "repo", 600
+    categories = ["dependencies", "iac", "secrets"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["trivy", "fs", "--quiet", "--format", "json", "--scanners", "vuln,secret,misconfig",
+                "--output", outfile, target]
+
+    def parse(self, raw, target, file_text):
+        out = []
+        data = json.loads(file_text) if file_text.strip() else {}
+        for res in data.get("Results", []):
+            for v in res.get("Vulnerabilities") or []:
+                cv = None
+                for src in (v.get("CVSS") or {}).values():
+                    cv = src.get("V3Score") or cv
+                out.append(Finding(
+                    title=f"{v.get('PkgName')} {v.get('InstalledVersion')}: {v.get('VulnerabilityID')}",
+                    category="vulnerable-dependency", severity=SEV.get(str(v.get("Severity", "")).lower(), "info"),
+                    asset=target, url=res.get("Target", ""), source="trivy", description=v.get("Title", ""),
+                    evidence=f"installed={v.get('InstalledVersion')} fixed={v.get('FixedVersion', 'n/a')}",
+                    cve=[v["VulnerabilityID"]] if str(v.get("VulnerabilityID", "")).startswith("CVE") else [],
+                    cwe=v.get("CweIDs") or [], cvss=cv, confidence="high", verification=Verification.LIKELY.value,
+                    remediation=f"Upgrade {v.get('PkgName')} to {v.get('FixedVersion')}" if v.get("FixedVersion") else "No fixed version published; assess exposure/mitigate.",
+                    rule_id=f"trivy:{v.get('VulnerabilityID')}:{v.get('PkgName')}"))
+            for s in res.get("Secrets") or []:
+                out.append(Finding(title=f"Secret in file: {s.get('Title')}", category="secrets-exposure", severity=SEV.get(str(s.get("Severity", "high")).lower(), "high"),
+                                   asset=target, url=f"{res.get('Target')}:{s.get('StartLine')}", source="trivy", cwe=["CWE-798"],
+                                   evidence="(value redacted)", rule_id=f"trivy:secret:{s.get('RuleID')}", confidence="medium",
+                                   verification=Verification.LIKELY.value))
+            for m in res.get("Misconfigurations") or []:
+                if m.get("Status") == "FAIL":
+                    out.append(Finding(title=m.get("Title", "IaC misconfiguration"), category="iac-misconfiguration",
+                                       severity=SEV.get(str(m.get("Severity", "")).lower(), "info"), asset=target,
+                                       url=res.get("Target", ""), source="trivy", description=m.get("Description", ""),
+                                       remediation=m.get("Resolution", ""), rule_id=f"trivy:{m.get('ID')}",
+                                       confidence="high", verification=Verification.LIKELY.value))
+        return out, []
+
+
+class TestSSL(Adapter):
+    __test__ = False
+    id, kind, timeout, min_profile = "testssl", "url", 600, "active_safe"
+    ok_codes = (0, 1, 2, 4, 8, 16, 32, 64, 128)
+    categories = ["tls-ciphers"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["testssl.sh", "--quiet", "--warnings", "off", "--jsonfile", outfile, target]
+
+    def parse(self, raw, target, file_text):
+        out = []
+        for d in (json.loads(file_text) if file_text.strip() else []):
+            sev = str(d.get("severity", "")).lower()
+            if sev in ("ok", "info", ""):
+                continue
+            out.append(Finding(title=f"TLS: {d.get('id')}", category="tls", severity=SEV.get(sev, "info"), asset=_host(target),
+                               url=target, source="testssl", evidence=str(d.get("finding", ""))[:400],
+                               cve=[d["cve"]] if d.get("cve") else [], rule_id=f"testssl:{d.get('id')}",
+                               confidence="high", verification=Verification.CONFIRMED.value,
+                               remediation="Disable legacy protocols/ciphers; enable TLS1.2+/1.3 with modern cipher suites."))
+        return out, []
+
+
+class ZAP(Adapter):
+    id, kind, timeout, min_profile = "zap", "url", 1800, "active_safe"
+    ok_codes = (0, 1, 2)       # baseline: 1=FAIL 2=WARN
+    categories = ["web-dast", "xss", "injection", "session"]
+    out_mount = "/zap/wrk"           # the ZAP image writes reports to /zap/wrk
+
+    def command(self, target, outfile, rps, profile):
+        rep = "out.txt" if outfile.startswith("/zap/wrk") else outfile
+        return ["zap-baseline.py", "-t", target, "-J", rep, "-I", "-m", "5"]
+
+    def parse(self, raw, target, file_text):
+        out = []
+        data = json.loads(file_text) if file_text.strip().startswith("{") else {}
+        risk = {"3": "high", "2": "medium", "1": "low", "0": "info"}
+        conf = {"4": "high", "3": "high", "2": "medium", "1": "low", "0": "low"}
+        for site in data.get("site", []):
+            for a in site.get("alerts", []):
+                inst = a.get("instances", [{}])
+                out.append(Finding(
+                    title=a.get("name", "ZAP alert"), category="web-vulnerability", severity=risk.get(str(a.get("riskcode")), "info"),
+                    asset=_host(target), url=(inst[0].get("uri") if inst else target) or target, source="zap",
+                    evidence=(inst[0].get("evidence", "") if inst else "")[:400], description=a.get("desc", "")[:800],
+                    remediation=a.get("solution", "")[:800], cwe=[f"CWE-{a['cweid']}"] if a.get("cweid") not in (None, "", "-1") else [],
+                    confidence=conf.get(str(a.get("confidence")), "medium"), verification=Verification.NEEDS_MANUAL.value,
+                    rule_id=f"zap:{a.get('pluginid')}"))
+        return out, []
+
+
+ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP)}

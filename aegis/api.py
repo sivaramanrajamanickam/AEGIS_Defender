@@ -1,0 +1,160 @@
+"""AEGIS API + dashboard. Protected by a bearer token (AEGIS_TOKEN). Binds to localhost by default.
+Raw tool output and secrets are never returned by list endpoints."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
+
+from . import report
+from .db import Store
+from .pipeline import register_target, resume_scan, run_scan
+from .registry import check_all
+from .scope import Authorisation, Scope, ScopeError
+
+app = FastAPI(title="AEGIS", docs_url=None, redoc_url=None)
+store = Store()
+TOKEN = os.environ.get("AEGIS_TOKEN") or secrets.token_urlsafe(24)
+if not os.environ.get("AEGIS_TOKEN"):
+    print(f"[AEGIS] No AEGIS_TOKEN set. Temporary access token for this run: {TOKEN}")
+bearer = HTTPBearer(auto_error=False)
+STATIC = Path(__file__).parent / "web" / "static"
+RUNNING: dict[str, asyncio.Task] = {}
+PROGRESS: dict[str, list] = {}
+
+
+def auth(c: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    if not c or not hmac.compare_digest(c.credentials, TOKEN):
+        raise HTTPException(401, "Invalid or missing token")
+
+
+class ScanReq(BaseModel):
+    url: str
+    authorised_by: str
+    statement: str
+    profile: str = "active_safe"
+    days: float = 7
+    include: list[str] = []
+    exclude_hosts: list[str] = []
+    exclude_paths: list[str] = []
+    max_rps: float = 5
+    repo: str | None = None
+    tools: list[str] | None = None
+    advanced_approved: bool = False
+    offline: bool = False
+
+
+@app.middleware("http")
+async def sec_headers(request: Request, call_next):
+    r = await call_next(request)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"
+    return r
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/static/app.js")
+def js():
+    return PlainTextResponse((STATIC / "app.js").read_text(encoding="utf-8"), media_type="application/javascript")
+
+
+@app.get("/api/tools", dependencies=[Depends(auth)])
+def tools():
+    return [r.to_dict() for r in check_all()]
+
+
+@app.post("/api/scans", dependencies=[Depends(auth)])
+async def start(req: ScanReq):
+    from urllib.parse import urlparse
+    try:
+        scope = Scope(include_hosts=req.include or [urlparse(req.url).hostname], exclude_hosts=req.exclude_hosts,
+                      exclude_paths=req.exclude_paths, max_rps=req.max_rps)
+        a = Authorisation(req.authorised_by, req.statement, time.time() + req.days * 86400, req.profile, req.advanced_approved)
+        tid = register_target(store, req.url, scope, a)
+    except ScopeError as e:
+        raise HTTPException(400, str(e))
+    holder = {}
+
+    def note(t, m):
+        PROGRESS.setdefault(holder.get("id", tid), []).append({"t": time.time(), "tool": t, "msg": m})
+
+    async def job():
+        try:
+            holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, enrich=not req.offline, progress=note)
+        except Exception as e:
+            PROGRESS.setdefault(tid, []).append({"t": time.time(), "tool": "pipeline", "msg": f"FAILED: {e}"})
+    task = asyncio.create_task(job())
+    RUNNING[tid] = task
+    await asyncio.sleep(0.3)
+    return {"target_id": tid}
+
+
+@app.get("/api/scans", dependencies=[Depends(auth)])
+def scans():
+    out = []
+    for s in store.list_scans():
+        t = store.get_target(s.target_id)
+        out.append({"id": s.id, "url": t.url if t else "", "profile": s.profile, "status": s.status, "started": s.started,
+                    "counts": _counts(s.id)})
+    return out
+
+
+def _counts(sid):
+    c = {}
+    for f in store.findings(sid):
+        if f["verification"] != "false_positive":
+            c[f["severity"]] = c.get(f["severity"], 0) + 1
+    return c
+
+
+@app.get("/api/progress/{target_id}", dependencies=[Depends(auth)])
+def progress(target_id: str):
+    ev = PROGRESS.get(target_id, [])
+    sc = [s for s in store.list_scans(target_id)]
+    return {"events": ev, "scan_id": sc[0].id if sc else None, "status": sc[0].status if sc else "starting"}
+
+
+@app.get("/api/scans/{sid}", dependencies=[Depends(auth)])
+def scan(sid: str):
+    s = store.get_scan(sid)
+    if not s:
+        raise HTTPException(404)
+    ctx = report.build_context(store, sid)
+    sm = ctx["summary"]
+    return {"id": sid, "status": s.status, "profile": s.profile, "target": ctx["target"].url, "findings": ctx["findings"],
+            "coverage": ctx["coverage"], "attack_paths": sm.get("attack_paths", []), "assets": sm.get("assets", []),
+            "tools": [{"tool": t.tool, "status": t.status, "detail": t.detail, "findings": t.findings} for t in ctx["tools"]],
+            "plan": [{k: v for k, v in g.items() if k != "findings"} for g in ctx["plan"]], "sev": ctx["sev"]}
+
+
+@app.get("/api/scans/{sid}/report.{fmt}", dependencies=[Depends(auth)])
+def rep(sid: str, fmt: str, previous: str | None = None):
+    if fmt == "html":
+        return HTMLResponse(report.html_report(store, sid, previous))
+    if fmt == "json":
+        return PlainTextResponse(report.json_report(store, sid), media_type="application/json")
+    if fmt == "csv":
+        return PlainTextResponse(report.csv_report(store, sid), media_type="text/csv")
+    raise HTTPException(404)
+
+
+@app.post("/api/scans/{sid}/resume", dependencies=[Depends(auth)])
+async def resume(sid: str):
+    asyncio.create_task(resume_scan(store, sid))
+    return {"ok": True}

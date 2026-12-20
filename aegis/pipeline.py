@@ -1,0 +1,210 @@
+"""Assessment pipeline: scope -> built-in web audit -> external tools -> enrich ->
+correlate -> risk -> coverage -> persist. Resumable; resource-aware; never silent on failure."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from urllib.parse import urlparse
+
+import psutil
+
+from . import coverage, correlation, intel, risk
+from .adapters import ADAPTERS
+from .db import Scan, Store, ToolExecution
+from .models import Finding, new_id
+from .modules.web import WebAuditor
+from .scope import Authorisation, Scope, ScopeError, ScopeGuard
+
+PROFILE_ORDER = {"passive": 0, "active_safe": 1, "advanced": 2}
+
+
+def guard_for_target(store: Store, target_row) -> ScopeGuard:
+    scope = Scope(**json.loads(target_row.scope_json))
+    auth = Authorisation(**json.loads(target_row.auth_json))
+    return ScopeGuard(scope, auth, audit=lambda k, m: store.audit(k, m))
+
+
+def register_target(store: Store, url: str, scope: Scope, auth: Authorisation, project_name="default") -> str:
+    from dataclasses import asdict
+    from .db import Project, Target
+    auth.validate()
+    p = urlparse(url)
+    if not p.hostname:
+        raise ScopeError("Target needs a full URL, e.g. https://example.com")
+    ScopeGuard(scope, auth).check_url(url, "register")          # target itself must be in scope
+    with store.session() as s:
+        proj = Project(name=project_name)
+        s.add(proj)
+        s.flush()
+        t = Target(project_id=proj.id, url=url, scope_json=json.dumps(asdict(scope)), auth_json=json.dumps(asdict(auth)))
+        s.add(t)
+        s.commit()
+        store.audit("target_registered", f"{url} by {auth.authorised_by} profile={auth.profile}")
+        return t.id
+
+
+class ResourceMonitor:
+    """Adaptive concurrency for a ThinkPad-class machine."""
+    def __init__(self, max_cpu=85, max_mem=85):
+        self.max_cpu, self.max_mem = max_cpu, max_mem
+
+    def busy(self) -> bool:
+        return psutil.cpu_percent(interval=None) > self.max_cpu or psutil.virtual_memory().percent > self.max_mem
+
+    async def wait_for_capacity(self, timeout=120):
+        t0 = time.time()
+        while self.busy() and time.time() - t0 < timeout:
+            await asyncio.sleep(2)
+
+
+async def run_scan(store: Store, target_id: str, profile: str | None = None, repo: str | None = None,
+                   tools: list[str] | None = None, max_parallel: int = 2, suppressions: list[dict] | None = None,
+                   scan_id: str | None = None, enrich: bool = True, progress=None) -> str:
+    tgt = store.get_target(target_id)
+    guard = guard_for_target(store, tgt)
+    auth_profile = guard.auth.profile
+    profile = profile or auth_profile
+    if PROFILE_ORDER[profile] > PROFILE_ORDER[auth_profile]:
+        raise ScopeError(f"Requested profile {profile!r} exceeds authorised profile {auth_profile!r}")
+    params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or []}
+
+    resumed = scan_id is not None
+    with store.session() as s:
+        if resumed:
+            scan = s.get(Scan, scan_id)
+            scan.status = "running"
+        else:
+            scan = Scan(target_id=target_id, profile=profile, status="running", params_json=json.dumps(params))
+            s.add(scan)
+        s.commit()
+        scan_id = scan.id
+    store.audit("scan_started" if not resumed else "scan_resumed", f"{tgt.url} profile={profile}", scan_id)
+    note = progress or (lambda *_: None)
+    mon = ResourceMonitor()
+
+    done_tools = {t.tool: t for t in store.tool_execs(scan_id) if t.status in ("ok", "executed", "done", "skipped")} if resumed else {}
+    all_findings: list[Finding] = []
+    tool_summary: list[dict] = []
+    web_checks: list[dict] = []
+    assets: list[dict] = []
+
+    try:
+        # ---- built-in web audit ------------------------------------------------
+        if "aegis-web" in done_tools:
+            note("aegis-web", "resumed (already done)")
+            prev = done_tools["aegis-web"]
+            data = json.loads(prev.raw_output or "{}")
+            web_checks, assets = data.get("checks", []), data.get("assets", [])
+            all_findings += [Finding(**f) for f in data.get("findings", [])]
+        else:
+            note("aegis-web", "running")
+            t0 = time.time()
+            wa = await WebAuditor(guard, tgt.url, profile).run()
+            web_checks = [c.__dict__ for c in wa.checks]
+            assets += wa.assets
+            all_findings += wa.findings
+            err = [c for c in web_checks if c["status"] == "error"]
+            blob = json.dumps({"checks": web_checks, "assets": wa.assets, "findings": [f.to_dict() for f in wa.findings]})
+            with store.session() as s:
+                s.add(ToolExecution(scan_id=scan_id, tool="aegis-web", status="ok" if not err else "ok",
+                                    detail=f"{len(wa.findings)} findings; {len(err)} check errors", duration=time.time() - t0,
+                                    findings=len(wa.findings), raw_output=blob, version="aegis"))
+                s.commit()
+            note("aegis-web", f"done: {len(wa.findings)} findings, {len(err)} check errors")
+
+        # ---- external tools ----------------------------------------------------
+        host = urlparse(tgt.url).hostname
+        selected = [ADAPTERS[t] for t in (tools if tools is not None else ADAPTERS.keys()) if t in ADAPTERS]
+        sem = asyncio.Semaphore(max_parallel)
+
+        async def run_tool(cls):
+            ad = cls()
+            tid = ad.id
+            if tid in done_tools:
+                d = done_tools[tid]
+                all_findings.extend(Finding(**x) for x in json.loads(d.findings_json or "[]"))
+                tool_summary.append({"tool": tid, "status": "ok", "detail": "resumed"})
+                return
+            if PROFILE_ORDER[profile] < PROFILE_ORDER[ad.min_profile]:
+                tool_summary.append({"tool": tid, "status": "skipped", "detail": f"needs profile {ad.min_profile}"})
+                _save(store, scan_id, tid, "skipped", f"needs profile {ad.min_profile}")
+                return
+            if ad.kind == "repo":
+                if not repo:
+                    tool_summary.append({"tool": tid, "status": "skipped", "detail": "no source repository supplied"})
+                    _save(store, scan_id, tid, "skipped", "no source repository supplied")
+                    return
+                target = repo
+            elif ad.kind == "domain":
+                target = host
+                try:
+                    guard.check_host(host, f"{tid}")
+                except ScopeError as e:
+                    tool_summary.append({"tool": tid, "status": "skipped", "detail": str(e)})
+                    return
+            else:
+                target = tgt.url
+                guard.check_url(target, tid)
+            async with sem:
+                await mon.wait_for_capacity()
+                note(tid, "running")
+                res = await ad.run(target, rps=guard.scope.max_rps, profile=profile)
+            # scope filter on discovered assets: never keep/expand out-of-scope hosts
+            kept = []
+            for a in res.assets:
+                if a["type"] in ("subdomain",) and not guard.host_allowed(a["value"]):
+                    continue
+                kept.append(a)
+            assets.extend(kept)
+            all_findings.extend(res.findings)
+            _save(store, scan_id, tid, res.status, res.detail, res.raw, res.duration, len(res.findings), res.findings)
+            tool_summary.append({"tool": tid, "status": res.status, "detail": res.detail or f"{len(res.findings)} findings"})
+            note(tid, f"{res.status}: {len(res.findings)} findings {res.detail}")
+
+        await asyncio.gather(*(run_tool(c) for c in selected))
+
+        # ---- correlation / enrichment / risk -------------------------------------
+        findings = correlation.deduplicate(all_findings)
+        intel_status = await intel.enrich(findings) if enrich else {"kev": "disabled", "epss": "disabled"}
+        findings = correlation.apply_suppressions(findings, suppressions or [])
+        paths = correlation.attack_paths(findings)
+        ranked = risk.rank(findings)
+        cov = coverage.compute(web_checks, tool_summary)
+        store.clear_findings(scan_id)
+        store.add_findings(scan_id, [f for f, _ in ranked])
+        with store.session() as s:
+            sc = s.get(Scan, scan_id)
+            sc.status, sc.finished = "done", time.time()
+            sc.coverage_json = json.dumps(cov)
+            sc.summary_json = json.dumps({"attack_paths": paths, "intel": intel_status, "assets": assets,
+                                          "tools": tool_summary, "raw_findings": len(all_findings),
+                                          "priority": {f.id: p for f, p in ranked}, "profile": profile})
+            s.commit()
+        store.audit("scan_finished", f"{len(all_findings)} raw -> {len(findings)} findings", scan_id)
+    except BaseException as e:           # includes cancellation -> resumable
+        with store.session() as s:
+            sc = s.get(Scan, scan_id)
+            sc.status = "interrupted" if isinstance(e, (asyncio.CancelledError, KeyboardInterrupt)) else "failed"
+            s.commit()
+        store.audit("scan_error", f"{type(e).__name__}: {e}", scan_id)
+        raise
+    return scan_id
+
+
+def _save(store, scan_id, tool, status, detail="", raw="", duration=0.0, n=0, findings=()):
+    with store.session() as s:
+        s.query(ToolExecution).filter(ToolExecution.scan_id == scan_id, ToolExecution.tool == tool).delete()
+        s.add(ToolExecution(scan_id=scan_id, tool=tool, status=status, detail=detail, raw_output=raw,
+                            duration=duration, findings=n,
+                            findings_json=json.dumps([f.to_dict() for f in findings])))
+        s.commit()
+
+
+async def resume_scan(store: Store, scan_id: str) -> str:
+    sc = store.get_scan(scan_id)
+    if sc.status == "done":
+        return scan_id
+    params = json.loads(sc.params_json or "{}")
+    return await run_scan(store, sc.target_id, profile=sc.profile, repo=params.get("repo"), tools=params.get("tools"),
+                          max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id)

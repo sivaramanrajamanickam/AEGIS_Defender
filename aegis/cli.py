@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import time
+
+from . import report
+from .db import Store
+from .pipeline import register_target, resume_scan, run_scan
+from .registry import check_all
+from .scope import Authorisation, Scope, ScopeError
+
+
+def cmd_tools(a):
+    rows = check_all(deep=True)
+    if a.json:
+        print(json.dumps([r.to_dict() for r in rows], indent=2)); return 0
+    print(f"{'TOOL':26}{'STATE':14}{'COST':10}DETAIL")
+    for r in rows:
+        state = "OPERATIONAL" if r.operational else ("BROKEN" if r.installed else "missing")
+        cost = "free" if r.free else "SEE NOTE"
+        extra = f"{r.detail}" + (f" | alt: {r.alternative}" if r.alternative else "") + ("" if r.adapter else " | no adapter yet")
+        print(f"{r.name[:25]:26}{state:14}{cost:10}{extra[:90]}")
+        if not r.free:
+            print(f"{'':50}cost: {r.cost}")
+    return 0
+
+
+def cmd_scan(a):
+    store = Store()
+    scope = Scope(include_hosts=a.include or [__import__("urllib.parse", fromlist=["x"]).urlparse(a.url).hostname],
+                  exclude_hosts=a.exclude_host or [], exclude_paths=a.exclude_path or [], max_rps=a.max_rps,
+                  allow_private_ips=a.allow_private)
+    auth = Authorisation(authorised_by=a.authorised_by, statement=a.statement, expires_at=time.time() + a.days * 86400,
+                         profile=a.profile, advanced_approved=a.approve_advanced)
+    try:
+        tid = register_target(store, a.url, scope, auth, a.project)
+    except ScopeError as e:
+        print(f"REFUSED: {e}", file=sys.stderr); return 2
+    sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None,
+                               max_parallel=a.parallel, enrich=not a.offline,
+                               progress=lambda t, m: print(f"[{t}] {m}", flush=True)))
+    out = a.out or f"aegis_{sid}.html"
+    open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
+    open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
+    open(out.replace(".html", ".csv"), "w").write(report.csv_report(store, sid))
+    fs = [f for f in store.findings(sid) if f["verification"] != "false_positive"]
+    print(f"\nScan {sid} done: {len(fs)} findings. Report: {out} (+ .json .csv)")
+    return 0
+
+
+def cmd_report(a):
+    store = Store()
+    fmt = {"html": report.html_report, "json": lambda s, i: report.json_report(s, i), "csv": report.csv_report}[a.format]
+    data = fmt(store, a.scan_id, a.previous) if a.format == "html" else fmt(store, a.scan_id)
+    open(a.out, "w", encoding="utf-8").write(data) if a.out else print(data)
+    return 0
+
+
+def cmd_resume(a):
+    sid = asyncio.run(resume_scan(Store(), a.scan_id)); print("resumed ->", sid); return 0
+
+
+def cmd_serve(a):
+    import uvicorn
+    uvicorn.run("aegis.api:app", host=a.host, port=a.port)
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser("aegis", description="AEGIS website security assessment suite")
+    sp = p.add_subparsers(dest="cmd", required=True)
+    t = sp.add_parser("tools", help="Show which tools are installed AND actually operational"); t.add_argument("--json", action="store_true"); t.set_defaults(f=cmd_tools)
+    s = sp.add_parser("scan", help="Authorised scan of one target")
+    s.add_argument("url"); s.add_argument("--authorised-by", required=True, help="Who authorised testing (client/contact)")
+    s.add_argument("--statement", required=True, help="Authorisation reference, e.g. 'Written permission from X dated Y'")
+    s.add_argument("--profile", choices=["passive", "active_safe", "advanced"], default="active_safe")
+    s.add_argument("--approve-advanced", action="store_true"); s.add_argument("--days", type=float, default=7, help="Authorisation validity")
+    s.add_argument("--include", action="append", help="Extra in-scope host pattern (default: target host only)")
+    s.add_argument("--exclude-host", action="append"); s.add_argument("--exclude-path", action="append")
+    s.add_argument("--max-rps", type=float, default=5); s.add_argument("--parallel", type=int, default=2)
+    s.add_argument("--repo", help="Path to client source code for SAST/secrets/dependency scans")
+    s.add_argument("--allow-private", action="store_true", help="Allow private/loopback IP targets (lab or internal client networks only)")
+    s.add_argument("--tools"); s.add_argument("--project", default="default"); s.add_argument("--out")
+    s.add_argument("--offline", action="store_true", help="Skip KEV/EPSS lookups"); s.set_defaults(f=cmd_scan)
+    r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")
+    r.add_argument("--previous", help="Earlier scan id to compare against"); r.add_argument("--out"); r.set_defaults(f=cmd_report)
+    rs = sp.add_parser("resume"); rs.add_argument("scan_id"); rs.set_defaults(f=cmd_resume)
+    sv = sp.add_parser("serve", help="Dashboard + API"); sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--port", type=int, default=8080); sv.set_defaults(f=cmd_serve)
+    a = p.parse_args(argv)
+    return a.f(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

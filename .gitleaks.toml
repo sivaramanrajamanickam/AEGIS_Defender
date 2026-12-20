@@ -1,0 +1,5 @@
+[extend]
+useDefault = true
+[allowlist]
+description = "Intentionally fake credentials used by AEGIS unit tests and detection patterns"
+paths = ['''tests/.*''', '''aegis/modules/web\.py''']

@@ -1,0 +1,1 @@
+{"site":[{"alerts":[{"pluginid":"10038","name":"Content Security Policy (CSP) Header Not Set","riskcode":"2","confidence":"3","desc":"d","solution":"s","cweid":"693","instances":[{"uri":"https://t.example/","evidence":""}]}]}]}

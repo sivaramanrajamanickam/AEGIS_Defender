@@ -1,0 +1,1 @@
+{"results":[{"check_id":"python.flask.security.injection.sql","path":"app/db.py","start":{"line":42},"extra":{"message":"SQL built from user input","severity":"ERROR","lines":"cur.execute(q % x)","metadata":{"cwe":["CWE-89: SQL Injection"],"confidence":"HIGH"}}}]}

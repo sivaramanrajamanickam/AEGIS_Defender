@@ -1,0 +1,1 @@
+[{"id":"TLS1","severity":"HIGH","finding":"offered (deprecated)"},{"id":"cipherlist_OBSOLETED","severity":"OK","finding":"not offered"}]

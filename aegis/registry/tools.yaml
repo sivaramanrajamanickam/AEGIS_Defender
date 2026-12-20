@@ -1,0 +1,60 @@
+# AEGIS tool registry.  cost: free | free-limited | paid.   licence strings are
+# what the upstream project declared at the time of writing and MUST be
+# re-verified: run `python tools/check_upstream.py` (also scheduled in GitHub Actions)
+# which queries the GitHub API for archived/last-push/licence for every `repo`.
+# `adapter`: name of implemented adapter in aegis/adapters (null = not integrated yet).
+tools:
+  - {id: subfinder, name: Subfinder, repo: projectdiscovery/subfinder, cats: [recon-subdomains], licence: MIT, cost: free, bin: subfinder, ver: "-version", image: projectdiscovery/subfinder, adapter: subfinder, notes: Passive subdomain enumeration}
+  - {id: httpx, name: httpx (ProjectDiscovery), repo: projectdiscovery/httpx, cats: [recon-http, tech-fingerprint], licence: MIT, cost: free, bin: httpx-toolkit, bin_alt: [httpx], ver: "-version", ver_expect: projectdiscovery, image: projectdiscovery/httpx, adapter: httpx_pd, notes: "Binary may be named httpx-toolkit on Debian/Kali to avoid clash with the Python httpx CLI"}
+  - {id: katana, name: Katana, repo: projectdiscovery/katana, cats: [recon-crawl], licence: MIT, cost: free, bin: katana, ver: "-version", image: projectdiscovery/katana, adapter: null}
+  - {id: amass, name: OWASP Amass, repo: owasp-amass/amass, cats: [recon-subdomains], licence: Apache-2.0, cost: free, bin: amass, ver: "-version", adapter: null, notes: Heavy; run on a remote worker}
+  - {id: gau, name: gau, repo: lc/gau, cats: [recon-urls], licence: MIT, cost: free, bin: gau, adapter: null}
+  - {id: waybackurls, name: waybackurls, repo: tomnomnom/waybackurls, cats: [recon-urls], licence: MIT, cost: free, bin: waybackurls, adapter: null}
+  - {id: whatweb, name: WhatWeb, repo: urbanadventurer/WhatWeb, cats: [tech-fingerprint], licence: GPL-2.0, cost: free, bin: whatweb, adapter: null, notes: Overlaps httpx -tech-detect and AEGIS fingerprinting}
+  - {id: nmap, name: Nmap, repo: nmap/nmap, cats: [network-ports, tls-ciphers], licence: "NPSL (custom, free for own/internal use; redistribution/embedding in commercial products needs a licence)", cost: free, bin: nmap, ver: "--version", image: instrumentisto/nmap, adapter: nmap}
+  - {id: nuclei, name: Nuclei, repo: projectdiscovery/nuclei, cats: [web-known-vulns, web-misconfig, exposed-panels, cve-detection], licence: MIT, cost: free, bin: nuclei, ver: "-version", image: projectdiscovery/nuclei, adapter: nuclei, notes: "Community templates are MIT; fastest way to cover known CVEs and common misconfigs"}
+  - {id: zap, name: OWASP ZAP, repo: zaproxy/zaproxy, cats: [web-dast, api-dast, xss, injection, session], licence: Apache-2.0, cost: free, bin: zap-baseline.py, image: ghcr.io/zaproxy/zaproxy:stable, adapter: zap, notes: "Docker baseline (passive+spider) in Profile A/B; active scan only Profile C. Best free DAST; replaces Burp Pro for automation"}
+  - {id: burp, name: Burp Suite Community, repo: null, cats: [web-manual-proxy], licence: Proprietary (PortSwigger), cost: "free-limited: Community has NO automated scanner and no API automation. Burp Suite Professional is paid (about US$450-500/user/year - check portswigger.net)", bin: null, adapter: null, alternative: zap, notes: Not integrated. Use as a manual proxy only. ZAP is the automated replacement}
+  - {id: nikto, name: Nikto, repo: sullo/nikto, cats: [web-misconfig], licence: GPL-2.0, cost: free, bin: nikto, adapter: null, notes: Noisy, largely superseded by Nuclei}
+  - {id: wapiti, name: Wapiti, repo: wapiti-scanner/wapiti, cats: [web-dast, xss, injection], licence: GPL-2.0, cost: free, bin: wapiti, adapter: null}
+  - {id: w3af, name: w3af, repo: andresriancho/w3af, cats: [web-dast], licence: GPL-2.0, cost: free, bin: w3af_console, adapter: null, notes: Python 2 era; maintenance doubtful - not recommended, ZAP+Nuclei+Wapiti cover it}
+  - {id: schemathesis, name: Schemathesis, repo: schemathesis/schemathesis, cats: [api-fuzz, api-schema], licence: MIT, cost: free, bin: st, adapter: null}
+  - {id: restler, name: RESTler, repo: microsoft/restler-fuzzer, cats: [api-fuzz], licence: MIT, cost: free, bin: null, adapter: null, notes: Heavy stateful fuzzer; remote worker only}
+  - {id: semgrep, name: Semgrep CE, repo: semgrep/semgrep, cats: [sast], licence: "LGPL-2.1 engine; registry rules under Semgrep Rules License (internal/consulting use fine, don't resell rules)", cost: free, bin: semgrep, ver: "--version", image: semgrep/semgrep, adapter: semgrep}
+  - {id: bandit, name: Bandit, repo: PyCQA/bandit, cats: [sast-python], licence: Apache-2.0, cost: free, bin: bandit, adapter: null}
+  - {id: sonarqube, name: SonarQube Community Build, repo: SonarSource/sonarqube, cats: [sast, code-quality], licence: LGPL-3.0, cost: free, bin: null, adapter: null, notes: Heavy (needs ~2-4 GB RAM + DB). Remote worker only. Free edition has no branch/PR analysis}
+  - {id: codeql, name: CodeQL, repo: github/codeql, cats: [sast], licence: "GitHub CodeQL Terms: free for open-source and research ONLY", cost: "paid for private client code (GitHub Code Security, roughly US$30/active committer/month - check GitHub pricing)", bin: codeql, adapter: null, alternative: semgrep, notes: Do not use on client private code without a paid licence. Use Semgrep}
+  - {id: gitleaks, name: Gitleaks, repo: gitleaks/gitleaks, cats: [secrets], licence: MIT, cost: free, bin: gitleaks, ver: "version", image: zricethezav/gitleaks, adapter: gitleaks}
+  - {id: trufflehog, name: TruffleHog, repo: trufflesecurity/trufflehog, cats: [secrets], licence: AGPL-3.0, cost: free, bin: trufflehog, adapter: null, notes: AGPL - fine for internal use; verifies secrets live (only do so with permission)}
+  - {id: checkov, name: Checkov, repo: bridgecrewio/checkov, cats: [iac, cloud-config], licence: Apache-2.0, cost: free, bin: checkov, adapter: null}
+  - {id: kics, name: KICS, repo: Checkmarx/kics, cats: [iac], licence: Apache-2.0, cost: free, bin: kics, adapter: null}
+  - {id: trivy, name: Trivy, repo: aquasecurity/trivy, cats: [dependencies, containers, iac, secrets], licence: Apache-2.0, cost: free, bin: trivy, ver: "--version", image: aquasec/trivy, adapter: trivy}
+  - {id: grype, name: Grype, repo: anchore/grype, cats: [dependencies, containers], licence: Apache-2.0, cost: free, bin: grype, adapter: null, notes: Overlaps Trivy; use as second opinion}
+  - {id: syft, name: Syft, repo: anchore/syft, cats: [sbom], licence: Apache-2.0, cost: free, bin: syft, adapter: null}
+  - {id: osv-scanner, name: OSV-Scanner, repo: google/osv-scanner, cats: [dependencies], licence: Apache-2.0, cost: free, bin: osv-scanner, adapter: null}
+  - {id: dependency-track, name: Dependency-Track, repo: DependencyTrack/dependency-track, cats: [sbom-management], licence: Apache-2.0, cost: free, bin: null, adapter: null, notes: Server (JVM, heavy). Not needed for one-off client audits}
+  - {id: dependency-check, name: OWASP Dependency-Check, repo: jeremylong/DependencyCheck, cats: [dependencies], licence: Apache-2.0, cost: free, bin: dependency-check, adapter: null, notes: Slow NVD sync; Trivy+OSV preferred}
+  - {id: renovate, name: Renovate, repo: renovatebot/renovate, cats: [dependency-updates], licence: AGPL-3.0, cost: free, bin: null, adapter: null, notes: Remediation helper, not an assessor}
+  - {id: testssl, name: testssl.sh, repo: testssl/testssl.sh, cats: [tls-ciphers], licence: GPL-2.0, cost: free, bin: testssl.sh, bin_alt: [testssl], ver: "--version", image: drwetter/testssl.sh, adapter: testssl}
+  - {id: greenbone, name: Greenbone Community Edition (OpenVAS), repo: greenbone/openvas-scanner, cats: [network-vulns], licence: GPL-2.0+, cost: free, bin: null, adapter: null, notes: "Community feed free; very heavy (several GB RAM). Remote worker only"}
+  - {id: openscap, name: OpenSCAP, repo: OpenSCAP/openscap, cats: [host-hardening], licence: LGPL-2.1, cost: free, bin: oscap, adapter: null}
+  - {id: lynis, name: Lynis, repo: CISOfy/lynis, cats: [host-hardening], licence: GPL-3.0, cost: "free (Lynis Enterprise is paid)", bin: lynis, adapter: null, notes: Needs shell on the server}
+  - {id: tshark, name: Wireshark/TShark, repo: wireshark/wireshark, cats: [traffic-analysis], licence: GPL-2.0+, cost: free, bin: tshark, adapter: null}
+  - {id: prowler, name: Prowler, repo: prowler-cloud/prowler, cats: [cloud-config], licence: Apache-2.0, cost: "free CLI (Prowler Cloud SaaS is paid)", bin: prowler, adapter: null}
+  - {id: scoutsuite, name: ScoutSuite, repo: nccgroup/ScoutSuite, cats: [cloud-config], licence: GPL-2.0, cost: free, bin: scout, adapter: null}
+  - {id: kube-bench, name: kube-bench, repo: aquasecurity/kube-bench, cats: [k8s-config], licence: Apache-2.0, cost: free, bin: kube-bench, adapter: null}
+  - {id: kube-hunter, name: kube-hunter, repo: aquasecurity/kube-hunter, cats: [k8s-config], licence: Apache-2.0, cost: free, bin: kube-hunter, adapter: null, notes: Maintenance status uncertain - verify via check_upstream}
+  - {id: docker-bench, name: Docker Bench for Security, repo: docker/docker-bench-security, cats: [container-config], licence: Apache-2.0, cost: free, bin: null, adapter: null}
+  - {id: wazuh, name: Wazuh, repo: wazuh/wazuh, cats: [host-monitoring, fim, insider-threat], licence: GPL-2.0 (some components under other terms), cost: free, bin: null, adapter: null, notes: Needs agent on the client server + Wazuh manager (4+ GB RAM). Remote worker; client must install agent}
+  - {id: ossec, name: OSSEC, repo: ossec/ossec-hids, cats: [host-monitoring, fim], licence: GPL-2.0, cost: free, bin: null, adapter: null, alternative: wazuh}
+  - {id: zeek, name: Zeek, repo: zeek/zeek, cats: [traffic-analysis], licence: BSD-3, cost: free, bin: zeek, adapter: null, notes: Needs network tap/pcap}
+  - {id: suricata, name: Suricata, repo: OISF/suricata, cats: [ids], licence: GPL-2.0, cost: free, bin: suricata, adapter: null, notes: Needs traffic access}
+  - {id: sigma, name: Sigma rules, repo: SigmaHQ/sigma, cats: [log-detection], licence: DRL-1.1, cost: free, bin: null, adapter: null}
+  - {id: yara, name: YARA, repo: VirusTotal/yara, cats: [malware-indicators], licence: BSD-3, cost: free, bin: yara, ver: "--version", adapter: null}
+  - {id: osquery, name: osquery, repo: osquery/osquery, cats: [host-inventory, insider-threat], licence: "Apache-2.0 / GPL-2.0", cost: free, bin: osqueryi, adapter: null, notes: Needs install on the client host}
+  - {id: velociraptor, name: Velociraptor, repo: Velocidex/velociraptor, cats: [forensics, insider-threat], licence: AGPL-3.0, cost: free, bin: null, adapter: null, notes: Powerful - deploy only with explicit written client consent}
+  - {id: clamav, name: ClamAV, repo: Cisco-Talos/clamav, cats: [malware-indicators], licence: GPL-2.0, cost: free, bin: clamscan, ver: "--version", adapter: null}
+  - {id: aide, name: AIDE, repo: aide/aide, cats: [fim], licence: GPL-2.0, cost: free, bin: aide, adapter: null}
+  - {id: defectdojo, name: DefectDojo, repo: DefectDojo/django-DefectDojo, cats: [vuln-management], licence: BSD-3 (OSS edition), cost: "free OSS; Pro edition is paid", bin: null, adapter: null, notes: AEGIS has its own register; DefectDojo import is an optional export target}
+  - {id: faraday, name: Faraday Community, repo: infobyte/faraday, cats: [vuln-management], licence: GPL-3.0, cost: "free community; paid tiers exist", bin: null, adapter: null}
+  - {id: dradis, name: Dradis CE, repo: dradis/dradis-ce, cats: [reporting], licence: GPL-2.0, cost: "CE free; Pro paid", bin: null, adapter: null, notes: AEGIS has built-in HTML/CSV/JSON reporting instead}

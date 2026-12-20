@@ -1,0 +1,2 @@
+{"template-id":"CVE-2021-41773","info":{"name":"Apache 2.4.49 Path Traversal","severity":"critical","description":"traversal","classification":{"cve-id":["cve-2021-41773"],"cwe-id":["CWE-22"],"cvss-score":9.8,"epss-score":0.97},"remediation":"Upgrade"},"host":"https://t.example","matched-at":"https://t.example/cgi-bin/x","matcher-status":true}
+{"template-id":"tech-detect","info":{"name":"Wappalyzer","severity":"info"},"host":"https://t.example","matched-at":"https://t.example"}

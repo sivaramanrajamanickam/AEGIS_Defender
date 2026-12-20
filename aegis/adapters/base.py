@@ -1,0 +1,94 @@
+"""Adapter base class + subprocess/docker runner with timeout and raw-output retention."""
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass, field
+
+from ..models import Finding
+from ..registry import find_binary, load_registry, docker_available
+
+
+@dataclass
+class AdapterResult:
+    tool: str
+    status: str = "ok"               # ok | failed | skipped | unavailable | timeout
+    detail: str = ""
+    findings: list[Finding] = field(default_factory=list)
+    assets: list[dict] = field(default_factory=list)     # {"type": "subdomain|url|port", "value":..., ...}
+    raw: str = ""
+    duration: float = 0.0
+    version: str = ""
+
+
+class Adapter:
+    id = ""
+    kind = "url"                       # url | domain | repo
+    min_profile = "passive"            # passive | active_safe | advanced
+    timeout = 300
+    ok_codes = (0,)
+    categories: list[str] = []         # capability categories this tool covers (see coverage.py)
+
+    def __init__(self):
+        self.entry = next(e for e in load_registry() if e["id"] == self.id or e.get("adapter") == self.id)
+
+    # subclasses implement:
+    def command(self, target: str, outfile: str, rps: float, profile: str) -> list[str]: ...
+    def parse(self, raw: str, target: str, outfile_text: str) -> tuple[list[Finding], list[dict]]: ...
+    def docker_mounts(self) -> list[str]:
+        return []
+
+    async def run(self, target: str, rps: float = 5.0, profile: str = "passive", workdir: str | None = None) -> AdapterResult:
+        res = AdapterResult(tool=self.id)
+        binp = find_binary(self.entry)
+        use_docker = False
+        if not binp:
+            if self.entry.get("image") and docker_available():
+                use_docker = True
+            else:
+                res.status, res.detail = "unavailable", "tool not installed and docker image unavailable"
+                return res
+        tmp = tempfile.mkdtemp(prefix=f"aegis_{self.id}_")
+        outfile = os.path.join(tmp, "out.txt")
+        try:
+            mnt = getattr(self, "out_mount", "/out")
+            cmd = self.command(target, outfile if not use_docker else f"{mnt}/out.txt", rps, profile)
+            if use_docker:
+                mounts = ["-v", f"{tmp}:{mnt}"]
+                if self.kind == "repo":
+                    mounts += ["-v", f"{os.path.abspath(target)}:/src:ro"]
+                    cmd = [c.replace(os.path.abspath(target), "/src") if isinstance(c, str) else c for c in cmd]
+                # cmd[0] is the tool's own binary name; images use it as entrypoint, so drop it
+                cmd = ["docker", "run", "--rm", "--cpus", "1", "--memory", "1g", *mounts,
+                       self.entry["image"], *cmd[1:]]
+            else:
+                cmd[0] = binp
+            t0 = time.time()
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
+                                                        stderr=asyncio.subprocess.PIPE, cwd=workdir)
+            try:
+                out, err = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
+            except asyncio.TimeoutError:
+                proc.kill()
+                res.status, res.detail = "timeout", f"exceeded {self.timeout}s"
+                res.duration = time.time() - t0
+                return res
+            res.duration = time.time() - t0
+            raw = out.decode(errors="replace")
+            errs = err.decode(errors="replace")
+            file_text = open(outfile, errors="replace").read() if os.path.exists(outfile) else ""
+            res.raw = (raw + ("\n--- stderr ---\n" + errs if errs.strip() else "") + (("\n--- file ---\n" + file_text) if file_text else ""))[:2_000_000]
+            if proc.returncode not in self.ok_codes:
+                res.status = "failed"
+                res.detail = f"exit code {proc.returncode}: {errs.strip()[:300]}"
+                return res
+            try:
+                res.findings, res.assets = self.parse(raw, target, file_text)
+            except Exception as e:
+                res.status, res.detail = "failed", f"parse error: {type(e).__name__}: {e}"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return res

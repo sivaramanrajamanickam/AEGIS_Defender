@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.db
+.env
+.venv/
+dist/
+build/
+*.egg-info/
+aegis_*.html
+aegis_*.json
+aegis_*.csv
+report.*
+.pytest_cache/
