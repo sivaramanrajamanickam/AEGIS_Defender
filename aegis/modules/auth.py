@@ -15,6 +15,7 @@ Nothing here proves business-logic safety; see the coverage matrix for what is s
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -54,7 +55,7 @@ class Account:
 class AuthConfig:
     accounts: list[Account]
     login_url: str = ""
-    login_mode: str = "form"         # "form" (HTML login form) or "json" (POST JSON to login_url)
+    login_mode: str = "form"         # "form" (HTML login form; falls back to the browser when the page has none), "json" (POST JSON to login_url) or "browser" (real headless browser fills the form)
     json_user_key: str = "username"
     json_pass_key: str = "password"
 
@@ -85,6 +86,8 @@ class Session:
     login_set_cookies: list = field(default_factory=list)
     logout: list = field(default_factory=list)      # (kind, url, form) candidates
     token: str = field(default="", repr=False)      # token issued by a JSON login; scrubbed from all output
+    storage: dict = field(default_factory=dict, repr=False)      # browser login: localStorage/sessionStorage of the signed-in page (for the JavaScript crawl)
+    extra_secrets: list = field(default_factory=list, repr=False)   # browser login: session cookie/token values, scrubbed from all output
 
 
 def _new_client(extra_headers=None) -> httpx.AsyncClient:
@@ -161,6 +164,8 @@ async def login(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) ->
     try:
         if cfg.login_mode == "json":
             return await _login_json(aud, cfg, acct, s)
+        if cfg.login_mode == "browser":
+            return await _login_browser(aud, cfg, acct, s)
         page = None
         urls = [cfg.login_url] if cfg.login_url else []
         form = None
@@ -184,7 +189,10 @@ async def login(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) ->
                     page = u
                     break
         if not form:
-            s.detail = "no login form found (tried: " + (cfg.login_url or "common login paths") + "). Give the login page address or use a session cookie."
+            from . import jscrawl
+            if jscrawl.available()[0]:           # the form is probably drawn by JavaScript (React/Next.js/Vue...): use a real browser
+                return await _login_browser(aud, cfg, acct, s, note="no HTML login form in the page source, so a headless browser was used. ")
+            s.detail = "no login form found (tried: " + (cfg.login_url or "common login paths") + "). The page may draw its form with JavaScript: install the browser add-on (pip install playwright) or use a session cookie."
             return s
         s.login_page = page
         # fresh page load = the pre-login cookies we compare against for session fixation
@@ -245,6 +253,208 @@ async def _login_json(aud, cfg, acct, s: Session) -> Session:
     s.ok = r.status_code < 400 and bool(token or s.login_set_cookies)
     s.landing = aud.base + "/"
     s.detail = f"JSON login returned HTTP {r.status_code}; " + ("token received" if token else "session cookie set" if s.login_set_cookies else "no token or session cookie issued")
+    return s
+
+
+# ------------------------------------------------------------------ browser (JavaScript sites) login ---
+FIND_FIELDS_JS = """() => {
+  const vis = e => { const r = e.getBoundingClientRect(), st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && !e.disabled; };
+  document.querySelectorAll('[data-aegis]').forEach(e => e.removeAttribute('data-aegis'));
+  const pws = [...document.querySelectorAll('input[type=password]')].filter(vis);
+  if (pws.length !== 1) return {n: pws.length};
+  const pw = pws[0];
+  const textish = e => vis(e) && ['text', 'email', 'tel', 'search', 'number', ''].includes((e.getAttribute('type') || '').toLowerCase());
+  const before = [...document.querySelectorAll('input')].filter(e => textish(e) && (e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const hint = e => /user|e-?mail|login|account|name|id|username|emel|pengguna/i.test([e.name, e.id, e.placeholder, e.autocomplete, e.getAttribute('aria-label')].join(' '));
+  const scope = pw.form || document;
+  let cands = before.filter(e => scope === document || scope.contains(e));
+  const u = cands.filter(hint).pop() || cands.pop();
+  if (!u) return {n: 1, user: false};
+  u.setAttribute('data-aegis', 'user'); pw.setAttribute('data-aegis', 'pw');
+  const root = pw.form || pw.closest('main,section,form') || document.body;
+  const btns = [...root.querySelectorAll('button,input[type=submit],[role=button]')].filter(vis);
+  const b = btns.find(x => /log ?in|sign ?in|submit|masuk|continue|next|login/i.test(x.innerText || x.value || '')) || btns.find(x => (x.getAttribute('type') || 'submit') === 'submit');
+  if (b) b.setAttribute('data-aegis', 'submit');
+  return {n: 1, user: true, submit: !!b};
+}"""
+
+STATE_JS = """() => {
+  const vis = e => { const r = e.getBoundingClientRect(), st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const dump = s => { const o = {}; try { for (let i = 0; i < Math.min(s.length, 60); i++) { const k = s.key(i); o[k] = String(s.getItem(k)).slice(0, 8000); } } catch (e) {} return o; };
+  const alerts = [...document.querySelectorAll('[role=alert],[class*=error i],[class*=alert i],[class*=toast i],[class*=invalid i]')].filter(vis).map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 5).join(' | ');
+  return {url: location.href, pw: [...document.querySelectorAll('input[type=password]')].filter(vis).length, alerts, text: (document.body ? document.body.innerText : '').slice(0, 20000),
+          html: document.documentElement.outerHTML.slice(0, 300000), local: dump(localStorage), session: dump(sessionStorage)};
+}"""
+
+JWT = re.compile(r"^eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]{5,}$")
+TOKEN_KEY = re.compile(r"(?i)token|jwt|auth|session|bearer")
+
+
+def _storage_tokens(*stores: dict) -> list[str]:
+    """Values in browser storage that look like a login token (JWT, or JSON holding one)."""
+    out = []
+    for st in stores:
+        for k, v in st.items():
+            v = (v or "").strip()
+            cands = [v]
+            if v.startswith("{"):
+                try:
+                    j = json.loads(v)
+                    stack = [j]
+                    while stack:
+                        x = stack.pop()
+                        if isinstance(x, dict):
+                            stack += list(x.values())
+                            cands += [y for kk, y in x.items() if isinstance(y, str) and TOKEN_KEY.search(kk)]
+                        elif isinstance(x, list):
+                            stack += x
+                except ValueError:
+                    pass
+            for c in cands:
+                if isinstance(c, str) and (JWT.match(c) or (TOKEN_KEY.search(k) and 20 <= len(c) <= 4000 and " " not in c and not c.startswith("{"))):
+                    out.append(c)
+    return list(dict.fromkeys(out))
+
+
+class _Html:                       # lets _note_logout read a browser-rendered page
+    def __init__(self, text):
+        self.text, self.headers = text, {"content-type": "text/html"}
+
+
+async def _login_browser(aud, cfg, acct, s: Session, note: str = "") -> Session:
+    """Sign in through a real headless browser, so forms drawn by JavaScript work.
+
+    Safety (enforced in the browser's request gate, not just by good manners):
+    * every request is checked against ScopeGuard; out-of-scope hosts are aborted
+    * writes (POST/PUT/PATCH/DELETE) are blocked EXCEPT while the single login submit is in flight, capped at 4, never to logout/delete/pay-style URLs
+    * ONE submit per account - no retries, no guessing; a login form with 2+ password boxes (sign-up / change password) is never touched
+    The password is typed into the page from memory and never logged; browser cookies and tokens are scrubbed from every output."""
+    from . import jscrawl
+    ok, why = jscrawl.available()
+    if not ok:
+        s.detail = "browser login not possible: " + why
+        return s
+    g, host = aud.g, urlparse(aud.base).hostname
+    candidates = [cfg.login_url] if cfg.login_url else [aud.base + p for p in LOGIN_PATHS] + [aud.base + "/"]
+    stats = {"writes": 0, "blocked_writes": 0, "oos": 0}
+    phase = {"submit": False}
+    secrets = cfg.secrets()
+    try:
+        async with jscrawl.async_playwright() as pw:
+            browser = await jscrawl._launch(pw)
+            try:
+                ctx = await browser.new_context(ignore_https_errors=True, user_agent=jscrawl.crawler_ua())
+
+                async def gate(route):
+                    req = route.request
+                    p = urlparse(req.url)
+                    if p.scheme in ("data", "blob", "about"):
+                        return await route.continue_()
+                    if req.resource_type in ("image", "font", "media"):
+                        return await route.abort()
+                    if p.scheme not in ("http", "https") or not p.hostname or not g.host_allowed(p.hostname):
+                        stats["oos"] += 1
+                        return await route.abort()
+                    if req.method not in ("GET", "HEAD", "OPTIONS"):
+                        if phase["submit"] and stats["writes"] < 4 and not crawler.UNSAFE_URL.search(req.url):
+                            stats["writes"] += 1
+                            return await route.continue_()
+                        stats["blocked_writes"] += 1
+                        return await route.abort()
+                    if crawler.UNSAFE_URL.search(req.url) and req.is_navigation_request():
+                        return await route.abort()
+                    return await route.continue_()
+
+                await ctx.route("**/*", gate)
+                page = await ctx.new_page()
+                found, login_page = None, ""
+                for u in candidates[:7]:
+                    try:
+                        g.check_url(u, "auth")
+                        await g.throttle()
+                        await page.goto(u, wait_until="networkidle", timeout=20000)
+                    except ScopeError:
+                        raise
+                    except Exception:
+                        continue
+                    try:
+                        await page.wait_for_selector("input[type=password]", state="visible", timeout=6000)
+                    except Exception:
+                        pass
+                    info = await page.evaluate(FIND_FIELDS_JS)
+                    if info.get("n", 0) >= 1:
+                        found, login_page = info, u
+                        break
+                if not found:
+                    s.detail = note + "no password box appeared on " + (cfg.login_url or "the common login paths") + " even after the page's JavaScript ran. Give the exact login page address or use a session cookie."
+                    return s
+                if found.get("n") != 1:
+                    s.detail = note + f"the page shows {found['n']} password boxes (sign-up or change-password form) - AEGIS never touches those. Give the plain login page address."
+                    return s
+                if not found.get("user"):
+                    s.detail = note + "a password box was found but no username box before it"
+                    return s
+                s.login_page = login_page
+                pre = {c["name"]: c["value"] for c in await ctx.cookies()}
+                s.pre_cookies = dict(pre)
+                await page.fill("[data-aegis=user]", acct.username)
+                await page.fill("[data-aegis=pw]", acct.password)
+                phase["submit"] = True
+                if found.get("submit"):
+                    await page.click("[data-aegis=submit]", timeout=8000)
+                else:
+                    await page.press("[data-aegis=pw]", "Enter")
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=15000)
+                except Exception:
+                    pass
+                await asyncio.sleep(1.5)
+                phase["submit"] = False
+                st = await page.evaluate(STATE_JS)
+                cookies = await ctx.cookies()
+            finally:
+                await browser.close()
+    except ScopeError as e:
+        s.detail = f"login refused by scope: {e}"
+        return s
+    except Exception as e:
+        s.detail = note + f"browser login failed: {type(e).__name__}: {str(e)[:160]}"
+        return s
+    finally:
+        s.detail = scrub(s.detail, secrets)
+
+    # ---- judge (conservative: unsure = NOT logged in, and no authenticated checks run) ----
+    s.storage = {"local": st["local"], "session": st["session"]}
+    tokens = _storage_tokens(st["local"], st["session"])
+    new_cookies = [c for c in cookies if pre.get(c["name"]) != c["value"]]
+    s.extra_secrets = [c["value"] for c in new_cookies if len(c["value"]) >= 8] + tokens
+    for c in new_cookies:
+        s.login_set_cookies.append(f"{c['name']}={c['value']}; Path={c['path']}" + ("; Secure" if c["secure"] else "") + ("; HttpOnly" if c["httpOnly"] else "")
+                                   + (f"; SameSite={c['sameSite']}" if c.get("sameSite") and c["sameSite"] != "None" else "; SameSite=None" if c.get("sameSite") == "None" else ""))
+    for c in cookies:
+        s.client.cookies.set(c["name"], c["value"], domain=(c["domain"] or host).lstrip("."), path=c["path"])
+    jwt = next((t for t in tokens if JWT.match(t)), "")
+    if jwt:
+        s.client.headers["Authorization"] = "Bearer " + jwt
+        s.token = jwt
+    s.landing = crawler.normalise(st["url"])
+    why = f" (browser: {stats['blocked_writes']} stray write requests blocked, {stats['oos']} out-of-scope requests blocked)" if (stats["blocked_writes"] or stats["oos"]) else ""
+    if FAILED.search(st["alerts"] + " " + st["text"][:6000]):
+        s.detail = note + "the site answered with a login-failure message (wrong username/password, or the account is locked). AEGIS made one attempt only and stopped." + why
+        return s
+    if st["pw"]:
+        s.detail = note + "after submitting, the login form is still shown" + (f" with this message: {st['alerts'][:120]}" if st["alerts"] else "") + " - login not accepted. AEGIS made one attempt only and stopped." + why
+        return s
+    if not (new_cookies or tokens):
+        s.detail = note + "the form went away but no session cookie or token was issued, so a login could not be confirmed. Authenticated checks were NOT run for this account." + why
+        return s
+    s.ok = True
+    kinds = ", ".join(x for x, y in (("session cookie", new_cookies), ("token in browser storage", tokens)) if y)
+    s.detail = note + f"login accepted by the real browser ({kinds} issued; landed on {s.landing}). " + ("A log-out control is visible." if LOGOUT.search(st["text"]) else "No log-out control seen.") + why
+    _note_logout(s, _Html(st["html"]), s.landing)
+    if jwt:
+        s.detail += " Bearer token taken from browser storage and used for API requests."
+    s.detail = scrub(s.detail, secrets + s.extra_secrets)
     return s
 
 

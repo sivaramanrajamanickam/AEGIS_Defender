@@ -250,7 +250,7 @@ class WebAuditor:
         """Last line of defence: no credential or session token may appear in anything that is stored."""
         if not self.auth_cfg:
             return
-        sec = self.auth_cfg.secrets() + [s.token for s, _ in self._auth.values() if s.token]
+        sec = self.auth_cfg.secrets() + [s.token for s, _ in self._auth.values() if s.token] + [x for s, _ in self._auth.values() for x in s.extra_secrets]
         from .auth import scrub
         for f in self.findings:
             for k in ("title", "evidence", "description", "url", "impact", "remediation"):
@@ -288,7 +288,7 @@ class WebAuditor:
         cookies = {c.name: c.value for c in session.client.cookies.jar} if session and session.client else None
         hdr = {k: v for k, v in session.client.headers.items() if k.lower() == "authorization"} if session and session.client else None
         try:
-            st = await jscrawl.render_crawl(self, res, cookies, hdr, label, self.crawl_opts.get("js_pages", 40))
+            st = await jscrawl.render_crawl(self, res, cookies, hdr, label, self.crawl_opts.get("js_pages", 40), storage=(session.storage if session else None))
         except Exception as e:
             return f" | JavaScript crawl NOT performed: {type(e).__name__}: {str(e)[:160]}"
         return (f" | browser pass: {st['rendered']} pages rendered, {st['new_pages']} extra pages found, {len(st['api_calls'])} background API calls seen; "

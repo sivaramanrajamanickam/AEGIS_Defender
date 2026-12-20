@@ -23,3 +23,10 @@
 - **Input probes (advanced):** GET parameters only, one value each. Stored/blind XSS, blind SQL injection, POST bodies, JSON APIs and file uploads are not tested; use ZAP's active scan or a manual tester.
 - **Browser pass (`--js-crawl`):** reads only. It does not log in by itself, fill forms, or click buttons; it follows links that JavaScript renders and records GET background calls. Pages that need user interaction (clicks, scrolling, typing) to appear are not found. Needs Edge/Chrome plus the Playwright helper; if missing the report says "NOT performed".
 - **ZAP signed in:** relies on the session cookie/header AEGIS obtained. Sites that rotate the session on every request, bind it to a browser fingerprint, or require MFA at each step may drop ZAP back to anonymous; check the ZAP detail line and the server's own logs. ZAP active mode is intrusive by nature and is never used unless explicitly approved.
+
+
+## Browser login
+- Browser login handles one username + password form. It does not handle CAPTCHA, MFA/OTP, SSO redirects (Google/Microsoft sign-in) or logins split over several pages: for those give a session cookie from a manual test login.
+- One attempt per account; a wrong password is never retried.
+- It judges success from the form disappearing plus a new session cookie or stored token. If a site behaves differently AEGIS reports 'not confirmed' and runs no signed-in checks, rather than guessing.
+- Verified against a local JavaScript test app in CI; not verified against every real framework.

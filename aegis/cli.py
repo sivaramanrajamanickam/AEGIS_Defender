@@ -170,7 +170,7 @@ def main(argv=None):
     s.add_argument("--js-crawl", action="store_true", help="Also explore JavaScript-built pages with a headless browser (needs: pip install playwright)")
     s.add_argument("--zap-active", action="store_true", help="ZAP full ACTIVE scan (attacks forms/parameters; needs --profile advanced --approve-advanced; use on a test copy)")
     s.add_argument("--accounts-authorised", action="store_true", help="Confirm the client supplied these accounts for testing")
-    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json"], default="form")
+    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json", "browser"], default="form")
     s.set_defaults(f=cmd_scan)
     r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")
     r.add_argument("--previous", help="Earlier scan id to compare against"); r.add_argument("--out"); r.set_defaults(f=cmd_report)

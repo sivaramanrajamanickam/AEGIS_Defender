@@ -330,3 +330,79 @@ def test_pipeline_hands_session_to_zap_and_scrubs(app, store, monkeypatch):
     ck = seen["headers"]["Cookie"]
     assert ck not in (ex.raw_output or "") and ck not in (ex.findings_json or "") and "signed in as 'user'" in ex.detail
     assert "alicepass-9X" not in json.dumps(store.get_scan(sid).params_json)
+
+
+# ---------------------------------------------------------------- browser login (JavaScript-drawn login form) ---
+class JsLogin(BaseHTTPRequestHandler):
+    """A Next.js-style app: the login form does not exist in the HTML, JavaScript draws it. Login = JSON POST."""
+    logins: list = []
+    writes: list = []
+    def log_message(self, *a): pass
+    def _s(self, body, ct="text/html", code=200, extra=()):
+        self.send_response(code); self.send_header("Content-Type", ct)
+        for k, v in extra: self.send_header(k, v)
+        self.end_headers(); self.wfile.write(body.encode())
+    def do_GET(self):
+        ck = self.headers.get("Cookie", "")
+        if self.path.startswith(("/auth/login", "/")) and not self.path.startswith(("/api", "/dash", "/logout")):
+            return self._s("<html><title>SEMS</title><div id=app></div><script>"
+                           "fetch('/api/track',{method:'POST',body:'x'});"          # stray write BEFORE login: must be blocked
+                           "const a=document.getElementById('app');const W='<p>Welcome</p><button>Log out</button> <a href=/dash>Dashboard</a>';"
+                           "if(localStorage.getItem('auth_token')){a.innerHTML=W}else{"
+                           "a.innerHTML='<h1>Sign in</h1><input id=u placeholder=\"Username\"><input id=p type=password placeholder=\"Password\"><button id=go>Login</button><div id=msg role=alert></div>';"
+                           "document.getElementById('go').onclick=async()=>{const r=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},"
+                           "body:JSON.stringify({username:u.value,password:p.value})});"
+                           "if(r.ok){const j=await r.json();localStorage.setItem('auth_token',j.token);a.innerHTML=W;}"
+                           "else{document.getElementById('msg').innerText='Invalid credentials, try again';}};}"
+                           "</script></html>")
+        if self.path == "/dash": return self._s("<html><title>Dash</title>secret dashboard " + "d" * 300 + "</html>") if "JSID=" in ck else self._s("denied", code=401)
+        if self.path == "/api/me": return self._s('{"me":"alice"}', "application/json") if "JSID=" in ck else self._s("{}", "application/json", 401)
+        self._s("nope", code=404)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); body = self.rfile.read(n).decode()
+        if self.path == "/api/login":
+            JsLogin.logins.append(body)
+            j = json.loads(body)
+            if j.get("username") == "alice" and j.get("password") == "jspass-4Z!k":
+                tok = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlLXZhbHVl"
+                return self._s(json.dumps({"token": tok}), "application/json", extra=[("Set-Cookie", "JSID=js-session-abc123; Path=/")])
+            return self._s('{"error":"bad"}', "application/json", 401)
+        JsLogin.writes.append(self.path); self._s("{}", "application/json")
+
+
+@pytest.fixture
+def jsapp():
+    JsLogin.logins, JsLogin.writes = [], []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), JsLogin)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+@pytest.mark.parametrize("mode", ["form", "browser"])
+def test_browser_login_on_javascript_form(jsapp, mode):
+    """mode=form must fall back to the browser by itself when the page source has no form (the chsmelaka.com case)."""
+    cfg = AuthConfig([Account("user", "alice", "jspass-4Z!k")], jsapp + "/auth/login", mode)
+    wa = run(jsapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 20, "max_depth": 2, "max_seconds": 60, "js": True})
+    sess = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert sess["ok"], sess["detail"]
+    assert "real browser" in sess["detail"]
+    assert len(JsLogin.logins) >= 1 and all("jspass" in x for x in JsLogin.logins)
+    assert "/api/track" not in JsLogin.writes                        # the page's stray POST before login was blocked in the browser
+    assert any(p["value"].endswith("/dash") for p in wa.assets if p["type"] == "page" and p.get("as") == "logged in as user")   # signed-in crawl reached it
+    blob = json.dumps([f.__dict__ for f in wa.findings], default=str) + json.dumps(wa.assets, default=str) + json.dumps([c.__dict__ for c in wa.checks], default=str)
+    for secret in ("jspass-4Z!k", "js-session-abc123", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9"):
+        assert secret not in blob
+    assert any("missing" in t and "JSID" in t for t in titles(wa))   # cookie flags are judged from the browser's cookie too
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_browser_login_wrong_password_is_one_attempt(jsapp):
+    cfg = AuthConfig([Account("user", "alice", "WRONG-pass-99")], jsapp + "/auth/login", "browser")
+    wa = run(jsapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 10, "max_depth": 1, "max_seconds": 30, "js": False})
+    sess = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert not sess["ok"] and ("login-failure" in sess["detail"] or "not accepted" in sess["detail"])
+    assert len(JsLogin.logins) == 1                                  # one attempt, no retries
+    assert any("NOT performed" in t for t in titles(wa))
+    assert "WRONG-pass-99" not in json.dumps([f.__dict__ for f in wa.findings], default=str) + json.dumps(wa.assets, default=str)

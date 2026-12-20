@@ -43,7 +43,7 @@ async def _launch(pw):
 
 
 async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = None, headers: dict | None = None,
-                       label="anonymous", max_pages=40, max_seconds=240) -> dict:
+                       label="anonymous", max_pages=40, max_seconds=240, storage: dict | None = None) -> dict:
     """Extend `res` in place with what a browser sees. Returns stats."""
     ok, why = available()
     if not ok:
@@ -78,6 +78,10 @@ async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = Non
                 stats["api_calls"].add(crawler.normalise(u))
             return await route.continue_()
 
+        if storage and (storage.get("local") or storage.get("session")):      # signed-in state kept by a JavaScript app (browser login)
+            import json
+            await ctx.add_init_script("(()=>{try{if(location.hostname!==%s)return;const d=%s;for(const k in d.local||{})localStorage.setItem(k,d.local[k]);"
+                                      "for(const k in d.session||{})sessionStorage.setItem(k,d.session[k]);}catch(e){}})()" % (json.dumps(host), json.dumps(storage)))
         await ctx.route("**/*", gate)
         page = await ctx.new_page()
         queue = [u for u, i in res.pages.items() if i.get("status") == 200 and "html" in i.get("ctype", "")][:max_pages]
