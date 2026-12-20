@@ -54,16 +54,18 @@ class Adapter:
                 res.status, res.detail = "unavailable", "tool not installed and docker image unavailable"
                 return res
         tmp = tempfile.mkdtemp(prefix=f"aegis_{self.id}_")
-        outfile = os.path.join(tmp, self.out_name)
+        work = os.path.join(tmp, "w")                  # tmp is mkdtemp (mode 0700): other local users cannot reach `work`
+        os.mkdir(work)
+        outfile = os.path.join(work, self.out_name)
         try:
             mnt = getattr(self, "out_mount", "/out")
             cmd = self.command(target, outfile if not use_docker else f"{mnt}/{self.out_name}", rps, profile)
             if use_docker:
-                mounts = ["-v", f"{tmp}:{mnt}"]
+                mounts = ["-v", f"{work}:{mnt}"]
                 if self.kind == "repo":
                     mounts += ["-v", f"{os.path.abspath(target)}:/src:ro"]
                     cmd = [c.replace(os.path.abspath(target), "/src") if isinstance(c, str) else c for c in cmd]
-                os.chmod(tmp, 0o777)          # container user (e.g. ZAP's 'zap') must be able to write reports
+                os.chmod(work, 0o777)  # nosec B103 - container user (ZAP runs as 'zap') must write reports; parent dir is 0700
                 net = []
                 host = urlparse(target).hostname if "://" in target else target
                 if host and (host in ("localhost",) or host.startswith(("127.", "10.", "192.168."))):
