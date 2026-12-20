@@ -306,7 +306,7 @@ def test_zap_active_refused_without_approval(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "store", Store(f"sqlite:///{tmp_path/'z.db'}")); monkeypatch.setattr(api, "TOKEN", "t")
     r = TestClient(api.app).post("/api/scans", json={"url": "http://127.0.0.1:9", "authorised_by": "x", "statement": "written permission ref 1234", "profile": "active_safe", "zap_active": True},
                                  headers={"Authorization": "Bearer t"})
-    assert r.status_code == 400 and "Advanced" in r.text
+    assert r.status_code == 400 and 'set "How deep?" to Advanced' in r.text and "approve" in r.text
 
 
 def test_pipeline_hands_session_to_zap_and_scrubs(app, store, monkeypatch):

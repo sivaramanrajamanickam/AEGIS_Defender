@@ -99,8 +99,11 @@ def tools():
 @app.post("/api/scans", dependencies=[Depends(auth)])
 async def start(req: ScanReq):
     from urllib.parse import urlparse
-    if req.zap_active and not (req.profile == "advanced" and req.advanced_approved):
-        raise HTTPException(400, "ZAP active scanning needs the Advanced depth and the approval tick box: it submits forms and sends attack payloads, so use it on a test copy or with the client's explicit OK.")
+    if req.zap_active:
+        missing = [m for ok, m in ((req.profile == "advanced", 'set "How deep?" to Advanced (it is currently ' + req.profile.replace("_", "-") + ")"),
+                                   (req.advanced_approved, 'tick the "I approve Advanced testing" box')) if not ok]
+        if missing:
+            raise HTTPException(400, "ZAP active scanning is not started yet - please " + " and ".join(missing) + ". It submits forms and sends attack payloads, so use it on a test copy or with the client's explicit OK.")
     auth_cfg = None
     if req.accounts:
         if not req.accounts_authorised:
