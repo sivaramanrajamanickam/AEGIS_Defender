@@ -3,6 +3,8 @@ name: Live tool verification
 # Proves each adapter executes and parses real output. Never touches external hosts.
 on:
   workflow_dispatch:
+    inputs:
+      want: {description: 'Comma list of adapters', default: 'nmap,nuclei,zap,semgrep,gitleaks,trivy'}
   schedule: [{cron: "41 4 * * 1"}]
 permissions:
   contents: read
@@ -28,4 +30,5 @@ jobs:
       - run: aegis update
       - run: aegis tools
       - name: Run adapters live
+        env: {WANT: "${{ inputs.want }}"}
         run: python tests/live_e2e.py

@@ -18,6 +18,8 @@ bad = []
 print("\n%-10s %-12s %-9s %s" % ("tool", "status", "findings", "detail"))
 for t in store.tool_execs(sid):
     print("%-10s %-12s %-9s %s" % (t.tool, t.status, t.findings, (t.detail or "")[:160]))
+    if t.tool in want and t.status == "ok" and t.findings == 0 and t.tool in ("zap", "nuclei", "semgrep"):
+        print(f"--- {t.tool}: 0 findings on a deliberately weak target; raw output head ---\n{(t.raw_output or '')[:1500]}\n---")
     if t.tool in want and t.status not in ("ok",):
         bad.append(t.tool)
 print("\nFAILED ADAPTERS:", bad or "none")
