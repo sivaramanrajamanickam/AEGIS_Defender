@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import time
+from urllib.parse import urlparse
 from dataclasses import dataclass, field
 
 from ..models import Finding
@@ -61,9 +62,14 @@ class Adapter:
                 if self.kind == "repo":
                     mounts += ["-v", f"{os.path.abspath(target)}:/src:ro"]
                     cmd = [c.replace(os.path.abspath(target), "/src") if isinstance(c, str) else c for c in cmd]
-                # cmd[0] is the tool's own binary name; images use it as entrypoint, so drop it
-                cmd = ["docker", "run", "--rm", "--cpus", "1", "--memory", "1g", *mounts,
-                       self.entry["image"], *cmd[1:]]
+                os.chmod(tmp, 0o777)          # container user (e.g. ZAP's 'zap') must be able to write reports
+                net = []
+                host = urlparse(target).hostname if "://" in target else target
+                if host and (host in ("localhost",) or host.startswith(("127.", "10.", "192.168."))):
+                    net = ["--network", "host"]   # lab/internal targets: container must share the host network (Linux)
+                # most tool images use the tool as ENTRYPOINT (drop cmd[0]); images without one (ZAP) keep it
+                args = cmd if getattr(self, "keep_binary_in_docker", False) else cmd[1:]
+                cmd = ["docker", "run", "--rm", "--cpus", "1", "--memory", "1g", *net, *mounts, self.entry["image"], *args]
             else:
                 cmd[0] = binp
             t0 = time.time()

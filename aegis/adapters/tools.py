@@ -252,6 +252,7 @@ class ZAP(Adapter):
     ok_codes = (0, 1, 2)       # baseline: 1=FAIL 2=WARN
     categories = ["web-dast", "xss", "injection", "session"]
     out_mount = "/zap/wrk"           # the ZAP image writes reports to /zap/wrk
+    keep_binary_in_docker = True     # image has no ENTRYPOINT: the command must name zap-baseline.py
 
     def command(self, target, outfile, rps, profile):
         rep = "out.txt" if outfile.startswith("/zap/wrk") else outfile
