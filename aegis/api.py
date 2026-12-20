@@ -109,6 +109,7 @@ class HostReq(BaseModel):
     authorised_by: str = "self"
     statement: str = "Audit of own computer by its owner"
     check_updates: bool = False
+    offline: bool = False
     malware_path: str | None = None
     report: dict | None = None          # JSON produced by collect_windows.ps1 / collect_linux.py on another computer
 
@@ -125,7 +126,7 @@ async def host_audit(req: HostReq):
         if req.malware_path and req.report is None:
             fs, tools, _ = runner.malware_scan(req.malware_path, data["meta"]["hostname"])
             extra = [(t["tool"], [f for f in fs if f.source == t["tool"]], t["detail"]) for t in tools]
-        return runner.run_host_audit(store, data, req.authorised_by, req.statement, extra)
+        return runner.run_host_audit(store, data, req.authorised_by, req.statement, extra, check_cves=not req.offline)
     try:
         sid = await asyncio.to_thread(work)
     except (runner.HostError, ScopeError, ValueError) as e:

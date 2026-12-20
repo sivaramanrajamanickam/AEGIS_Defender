@@ -313,6 +313,15 @@ KB += [
     (r"^lynis:", _g("Lynis recommends a hardening change.", "Part of a broad hardening baseline.", "Server admin", "varies", ["Open the control link in the evidence/remediation text and apply the suggestion if it fits this server's role."], {}, ["Re-run lynis audit system"])),
 ]
 
+KB += [
+    (r"^vuln:", _g("The software installed on this system (or visible on the website) has publicly known security flaws (CVEs).",
+        "Attackers scan the internet for these exact versions and use ready-made exploits. Software marked 'actively exploited' is being attacked right now (CISA list).", "Owner / IT / hosting admin", "15-60 min per product",
+        ["Open the CVE list in the evidence and note the highest score and any marked EXPLOITED.", "Update the product to the latest supported release (Windows: the app's own updater, winget upgrade, or reinstall; Linux: apt/dnf upgrade; website: update the CMS/plugins or ask the host to upgrade PHP/web server).",
+         "If you cannot update, uninstall it or restrict access (firewall/VPN) until you can.", "Remember a CVE may not apply to your configuration; the NVD page for each CVE lists the conditions. When unsure, update anyway."],
+        {"general": "# Windows: update everything winget knows about\nwinget upgrade --all --include-unknown\n# Debian/Ubuntu\nsudo apt update && sudo apt upgrade -y\n# RHEL/Fedora\nsudo dnf upgrade --refresh -y"},
+        ["Re-run the audit: the product no longer lists those CVEs", "Check the version: Windows Settings > Apps; Linux `apt policy PACKAGE`"])),
+]
+
 KB = [(re.compile(rx), g) for rx, g in KB]
 
 

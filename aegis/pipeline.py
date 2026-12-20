@@ -67,7 +67,7 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
     profile = profile or auth_profile
     if PROFILE_ORDER[profile] > PROFILE_ORDER[auth_profile]:
         raise ScopeError(f"Requested profile {profile!r} exceeds authorised profile {auth_profile!r}")
-    params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or []}
+    params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or [], "enrich": enrich}
 
     resumed = scan_id is not None
     with store.session() as s:
@@ -164,6 +164,26 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
 
         await asyncio.gather(*(run_tool(c) for c in selected))
 
+        # ---- known CVEs for detected server software (NVD) ----------------------------------------------------------------
+        if enrich and "aegis-vulns" not in done_tools:
+            from . import vulns
+            texts = [str(a.get("server", "")) for a in assets if a.get("type") == "http_service"] + [str(t) for a in assets if a.get("type") == "http_service" for t in a.get("tech", [])]
+            texts += [f.evidence for f in all_findings if f.rule_id.startswith(("disc:", "lib:"))]
+            items = vulns.web_stack(texts)
+            if items:
+                try:
+                    vf, st = await vulns.nvd_findings(items, host, tgt.url, limit=15)
+                    detail = f"{st['queried']} detected products checked against NVD, {len(vf)} with known CVEs" + (f"; {st['failed']} lookups FAILED ({'; '.join(st['errors'][:2])})" if st["failed"] else "")
+                    status = "ok" if st["failed"] < st["queried"] else "failed"
+                except Exception as e:
+                    vf, detail, status = [], f"{type(e).__name__}: {e}", "failed"
+            else:
+                vf, detail, status = [], "no server software versions visible to match", "ok"
+            all_findings.extend(vf)
+            _save(store, scan_id, "aegis-vulns", status, detail, "", 0.0, len(vf), vf)
+            tool_summary.append({"tool": "aegis-vulns", "status": status, "detail": detail})
+            note("aegis-vulns", f"{status}: {detail}")
+
         # ---- correlation / enrichment / risk -------------------------------------
         findings = correlation.deduplicate(all_findings)
         if enrich:
@@ -214,4 +234,4 @@ async def resume_scan(store: Store, scan_id: str) -> str:
         return scan_id
     params = json.loads(sc.params_json or "{}")
     return await run_scan(store, sc.target_id, profile=sc.profile, repo=params.get("repo"), tools=params.get("tools"),
-                          max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id)
+                          max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id, enrich=params.get("enrich", True))

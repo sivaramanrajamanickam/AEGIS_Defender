@@ -21,6 +21,7 @@ CAPABILITIES = [
     ("dns-email", "SPF / DMARC / CAA", ["web:dns-email"], "", "DKIM selectors cannot be enumerated"),
     ("http-methods", "Dangerous HTTP methods", ["web:http-methods"], "profile active_safe", ""),
     ("api", "GraphQL introspection / API schema exposure", ["web:graphql"], "profile active_safe", "REST authz & BOLA need Schemathesis/test accounts (not integrated)"),
+    ("stack-cves", "Known CVEs for detected server software versions (Apache, nginx, PHP, WordPress, IIS...)", ["aegis-vulns"], "version visible in headers/page + internet (NVD)", "Only versions the server reveals; hidden versions cannot be matched"),
     ("known-cves", "Known CVEs & misconfigurations (templates)", ["nuclei"], "nuclei + profile active_safe", ""),
     ("dast", "Web DAST (XSS/injection/session)", ["zap"], "ZAP via Docker + profile active_safe", "Baseline is passive+spider; active scanning needs profile advanced"),
     ("ports", "Network ports & service exposure", ["nmap"], "nmap + profile active_safe", ""),
@@ -46,7 +47,7 @@ HOST_CAPABILITIES = [
     ("host-persistence", "Persistence & suspicious startup items", ["host:collect"], "", "Heuristic; needs a human to judge each item"),
     ("host-network", "Listening services / network exposure", ["host:collect"], "", "Local view; confirm from outside with an external scan"),
     ("host-privileged", "Elevated-rights collection (BitLocker, Secure Boot, SMB, root-only files)", ["host:privileged"], "run as Administrator / root", "Skipped items are listed explicitly"),
-    ("host-apps", "Third-party application vulnerabilities", [], "authenticated vulnerability scanner (OpenVAS/Wazuh/Nessus)", "NOT IMPLEMENTED: installed software is collected but not matched to CVEs yet"),
+    ("host-apps", "Known CVEs in installed software", ["host:vulns"], "internet access (NVD / OSV.dev)", "Windows: only ~25 common applications are matched (others not assessed); Linux: all Debian/Ubuntu/Alpine packages via OSV. Name-to-product matching is heuristic"),
     ("host-behaviour", "Insider threat / live behaviour monitoring", [], "Wazuh/osquery agent over time", "NOT IMPLEMENTED: point-in-time audit only"),
 ]
 

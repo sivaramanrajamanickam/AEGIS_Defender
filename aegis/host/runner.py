@@ -107,7 +107,7 @@ def _persist(store: Store, hostname: str, kind: str, findings: list[Finding], ch
     return sid
 
 
-def run_host_audit(store: Store, data: dict, authorised_by: str, statement: str, extra: list[tuple[str, list[Finding], str]] | None = None) -> str:
+def run_host_audit(store: Store, data: dict, authorised_by: str, statement: str, extra: list[tuple[str, list[Finding], str]] | None = None, check_cves: bool = True) -> str:
     """data: collector JSON. extra: [(tool_id, findings, detail)] e.g. malware scan results."""
     findings, na = analyze(data)
     host = data["meta"]["hostname"]
@@ -115,6 +115,24 @@ def run_host_audit(store: Store, data: dict, authorised_by: str, statement: str,
     tools = [{"tool": "aegis-host", "status": "ok", "detail": f"{len(findings)} findings; {len(na)} items not assessed", "findings": len(findings)}]
     checks = [{"id": "collect", "status": "executed", "detail": ""}, {"id": "privileged", "status": "executed" if admin else "skipped",
                                                                       "detail": "" if admin else "not run as Administrator/root - privileged checks skipped"}]
+    if check_cves:
+        from .. import intel, vulns
+
+        async def _cves():
+            fs, tool = await vulns.host_vulns(data)
+            if fs:
+                try:
+                    kev, _src = await intel.load_kev()
+                    await intel.enrich(fs, kev)
+                except Exception:
+                    pass
+            return fs, tool
+        fs, tool = asyncio.run(_cves())
+        findings += fs
+        tools.append(tool)
+        checks.append({"id": "vulns", "status": "executed" if tool["status"] == "ok" else ("skipped" if tool["status"] == "skipped" else "error"), "detail": tool["detail"]})
+    else:
+        checks.append({"id": "vulns", "status": "skipped", "detail": "CVE matching disabled (--offline)"})
     for tid, fs, detail in extra or []:
         findings += fs
         tools.append({"tool": tid, "status": "ok", "detail": detail, "findings": len(fs)})

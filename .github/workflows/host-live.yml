@@ -43,6 +43,10 @@ jobs:
           $j = Get-Content $f.FullName -Raw | ConvertFrom-Json
           "findings: $($j.findings.Count)"
           if ($j.findings.Count -lt 3) { throw "implausibly few findings from a real Windows host" }
+          $row = $j.coverage.rows | Where-Object { $_.id -eq "host-apps" }
+          "CVE matching: status=$($row.status) detail=$($row.detail)"
+          if ($row.status -ne "tested") { throw "software CVE matching did not run on real Windows: $($row.detail)" }
+          $j.findings | Where-Object { $_.category -eq "vulnerable-software" } | ForEach-Object { "CVE-MATCH {0,-8} {1} | {2}" -f $_.severity, $_.title, ($_.cve -join ",") }
           "open ports recorded: " + (@($j.assets | Where-Object { $_.type -eq "open_port" }).Count)
           $j.findings | Sort-Object severity | ForEach-Object { "{0,-8} {1}" -f $_.severity, $_.title }
       - name: Gather reports into the workspace
@@ -93,6 +97,9 @@ jobs:
           print(rep["coverage"]["summary"])
           assert any("eicar" in t.lower() for t in titles), "ClamAV did not flag the EICAR test file"
           assert any("Lynis" in t for t in titles), "Lynis produced nothing"
+          row=[r for r in rep["coverage"]["rows"] if r["id"]=="host-apps"][0]; print("CVE matching:", row["status"], row["detail"])
+          assert row["status"]=="tested", "package CVE matching (OSV) did not run: "+row["detail"]
+          print("\n".join(f["title"]+" | "+",".join(f.get("cve",[])[:3]) for f in rep["findings"] if f["category"]=="vulnerable-software")[:3000])
           PY
       - uses: actions/upload-artifact@v4
         if: always()

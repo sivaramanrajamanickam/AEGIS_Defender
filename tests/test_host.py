@@ -99,14 +99,14 @@ def test_every_host_rule_has_a_real_guide():
 
 def test_host_scan_end_to_end(tmp_path):
     st = Store(f"sqlite:///{tmp_path/'h.db'}")
-    sid = runner.run_host_audit(st, WIN_WEAK, "Owner", "Own laptop audit ref OWN-1")
+    sid = runner.run_host_audit(st, WIN_WEAK, "Owner", "Own laptop audit ref OWN-1", check_cves=False)
     fs = st.findings(sid)
     assert len(fs) > 20
     html = report.html_report(st, sid)
     assert "CLIENT-PC" in html and "tcp/3306" not in "" and "Fix" in html
     cov = json.loads(st.get_scan(sid).coverage_json)
     assert {r["id"]: r["status"] for r in cov["rows"]}["host-config"] == "tested"
-    assert {r["id"]: r["status"] for r in cov["rows"]}["host-apps"] == "not_assessed"
+    assert {r["id"]: r["status"] for r in cov["rows"]}["host-apps"] == "not_run"
 
 
 def test_import_roundtrip(tmp_path):
@@ -156,7 +156,7 @@ def test_api_host_import(tmp_path, monkeypatch):
     import aegis.api as api
     monkeypatch.setattr(api, "store", Store(f"sqlite:///{tmp_path/'a.db'}")); monkeypatch.setattr(api, "TOKEN", "t")
     c = TestClient(api.app); h = {"Authorization": "Bearer t"}
-    r = c.post("/api/host/audit", headers=h, json={"report": LNX_WEAK, "authorised_by": "Client", "statement": "Written consent ref X-1"})
+    r = c.post("/api/host/audit", headers=h, json={"offline": True, "report": LNX_WEAK, "authorised_by": "Client", "statement": "Written consent ref X-1"})
     assert r.status_code == 200, r.text
     d = c.get(f"/api/scans/{r.json()['scan_id']}", headers=h).json()
     assert any(a["type"] == "open_port" for a in d["assets"]) and any(f["rule_id"].startswith("host:lnx") for f in d["findings"])

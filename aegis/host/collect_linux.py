@@ -40,7 +40,7 @@ def read(path: str, limit: int = 200_000) -> str | None:
 def collect() -> dict:
     root = os.geteuid() == 0
     na: list[dict] = []
-    d: dict = {"meta": {"collector": "aegis-linux", "version": 1, "collected": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    d: dict = {"meta": {"collector": "aegis-linux", "version": 2, "collected": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                         "hostname": socket.gethostname(), "is_root": root, "python": platform.python_version()}}
     osr = {}
     for line in (read("/etc/os-release") or "").splitlines():
@@ -202,6 +202,19 @@ def collect() -> dict:
     sock = "/var/run/docker.sock"
     d["docker_socket"] = {"exists": os.path.exists(sock), "mode": oct(os.stat(sock).st_mode & 0o777) if os.path.exists(sock) else None}
     d["cron_world_writable"] = [p for p in glob.glob("/etc/cron*/*") if os.path.isfile(p) and os.stat(p).st_mode & 0o002][:10]
+    # --- installed packages (name/version only; used to look up known CVEs) ---------------------------------------------------
+    pk = []
+    if shutil.which("dpkg-query"):
+        for line in (sh(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${source:Package}\t${source:Version}\t${Status}\n"], 60) or "").splitlines():
+            f = line.split("\t")
+            if len(f) >= 5 and f[4].endswith("installed"):
+                pk.append({"name": f[0], "version": f[1], "source": f[2] or f[0], "source_version": f[3] or f[1]})
+    elif shutil.which("apk"):
+        for line in (sh(["apk", "info", "-v"], 30) or "").splitlines():
+            m = re.match(r"^(.+?)-(\d[^-]*-r\d+)$", line.strip())
+            if m:
+                pk.append({"name": m.group(1), "version": m.group(2)})
+    d["packages"] = pk[:6000]
     d["not_assessed"] = na
     return d
 

@@ -103,7 +103,7 @@ def cmd_host(a):
         if a.lynis and not a.import_file:
             fs, t = runner.run_lynis(host)
             extra.append(("lynis", fs, t["detail"]))
-        sid = runner.run_host_audit(store, data, a.authorised_by, a.statement, extra)
+        sid = runner.run_host_audit(store, data, a.authorised_by, a.statement, extra, check_cves=not a.offline)
     except runner.HostError as e:
         print(f"ERROR: {e}", file=sys.stderr); return 2
     _host_finish(store, sid, a.out or f"aegis_host_{sid}.html")
@@ -153,6 +153,7 @@ def main(argv=None):
     h.add_argument("--check-updates", action="store_true", help="Windows: ask Windows Update for pending updates (needs internet)")
     h.add_argument("--malware-path", help="Also scan this folder for malware (web shells, miners, ClamAV if installed)")
     h.add_argument("--lynis", action="store_true", help="Linux: also run Lynis if installed (run as root)")
+    h.add_argument("--offline", action="store_true", help="Skip CVE lookups (NVD/OSV) and CISA lists")
     h.add_argument("--save-raw", help="Save the raw collector JSON here"); h.add_argument("--out"); h.set_defaults(f=cmd_host)
     m = sp.add_parser("malware-scan", help="Scan a folder (web root, uploads, downloads) for malware indicators")
     m.add_argument("path"); m.add_argument("--authorised-by", default="self"); m.add_argument("--statement", default="Malware scan of folder by its owner")
