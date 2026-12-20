@@ -6,8 +6,8 @@ __pycache__/
 dist/
 build/
 *.egg-info/
-aegis_*.html
-aegis_*.json
-aegis_*.csv
-report.*
+/aegis_*.html
+/aegis_*.json
+/aegis_*.csv
+/report.*
 .pytest_cache/

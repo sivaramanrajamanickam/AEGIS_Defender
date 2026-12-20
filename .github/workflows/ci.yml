@@ -45,7 +45,7 @@ jobs:
       - name: Bandit (SAST on AEGIS)
         run: bandit -r aegis -ll -x tests
       - name: pip-audit (vulnerable dependencies)
-        run: pip-audit --strict --progress-spinner off
+        run: pip-audit --strict --skip-editable --progress-spinner off
       - name: Gitleaks (secrets)
         uses: gitleaks/gitleaks-action@v2
         env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}

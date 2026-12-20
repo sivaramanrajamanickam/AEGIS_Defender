@@ -1,0 +1,62 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AEGIS report - {{ target.url }}</title>
+<style>
+body{font:14px/1.5 system-ui,Segoe UI,sans-serif;margin:0;color:#1b2430;background:#f4f6f9}
+main{max-width:1050px;margin:0 auto;padding:24px}
+h1{margin:0 0 4px}h2{margin-top:36px;border-bottom:2px solid #d8dee8;padding-bottom:4px}
+.card{background:#fff;border:1px solid #d8dee8;border-radius:8px;padding:14px 16px;margin:10px 0}
+.sev{display:inline-block;padding:1px 8px;border-radius:10px;color:#fff;font-size:12px;font-weight:600;text-transform:uppercase}
+.critical{background:#7a0b1e}.high{background:#d1342f}.medium{background:#e08a00}.low{background:#2f7fc1}.info{background:#7b8794}
+.tag{display:inline-block;background:#e8edf5;border-radius:4px;padding:0 6px;margin-right:4px;font-size:12px}
+.tiles{display:flex;gap:10px;flex-wrap:wrap}.tile{flex:1;min-width:110px;text-align:center;color:#fff;border-radius:8px;padding:10px}
+.tile b{font-size:26px;display:block}
+table{border-collapse:collapse;width:100%;background:#fff}td,th{border:1px solid #d8dee8;padding:5px 8px;text-align:left;vertical-align:top}th{background:#eef2f7}
+pre{background:#10151c;color:#d6e2f0;padding:8px;border-radius:6px;white-space:pre-wrap;word-break:break-all;font-size:12px}
+.warn{background:#fff7e0;border:1px solid #f0d58a;border-radius:8px;padding:10px 14px}
+.tested{color:#0a7a3b}.partial{color:#b36b00}.not_run,.not_assessed{color:#b3261e}
+details>summary{cursor:pointer;font-weight:600}
+@media print{body{background:#fff}details{display:block}details>*{display:block}}
+</style></head><body><main>
+<h1>AEGIS Security Assessment</h1>
+<div>Target: <b>{{ target.url }}</b> &middot; Profile: <b>{{ scan.profile }}</b> &middot; Generated {{ generated }} &middot; Scan <code>{{ scan.id }}</code></div>
+
+<h2>1. Executive summary</h2>
+<div class="tiles">{% for s,n in sev.items() %}<div class="tile {{ s }}"><b>{{ n }}</b>{{ s }}</div>{% endfor %}</div>
+<div class="card">
+<p>{{ live|length }} distinct findings after de-duplication ({{ raw_vs_unique[0] }} raw tool results merged). Verification: {% for k,v in verification.items() %}<span class="tag">{{ k }}: {{ v }}</span>{% endfor %}</p>
+{% if plan %}<p><b>Fix first:</b></p><ol>{% for g in plan[:5] %}<li>{{ g.root_cause }} &mdash; {{ g.count }} finding(s), highest <span class="sev {{ g.max_sev }}">{{ g.max_sev }}</span></li>{% endfor %}</ol>{% endif %}
+</div>
+<div class="warn"><b>Read this:</b> {{ coverage.summary }} This report does not state that the site is secure; it lists what was found by the checks that ran.</div>
+
+{% if summary.attack_paths %}<h2>2. Attack paths (chained weaknesses)</h2>
+{% for p in summary.attack_paths %}<div class="card"><span class="sev {{ p.severity }}">{{ p.severity }}</span> <b>{{ p.name }}</b><br>{{ p.narrative }}</div>{% endfor %}{% endif %}
+
+<h2>3. Remediation plan (grouped by root cause, highest priority first)</h2>
+{% for g in plan %}<div class="card"><b>{{ g.root_cause }}</b> <span class="sev {{ g.max_sev }}">{{ g.max_sev }}</span> <span class="tag">{{ g.count }} finding(s)</span><br>
+{% if g.fix %}<i>Typical fix:</i> {{ g.fix }}{% endif %}</div>{% endfor %}
+
+<h2>4. Vulnerability register</h2>
+{% for f in live %}<details class="card"><summary><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }} <span class="tag">priority {{ f.priority }}</span> <span class="tag">{{ f.verification }}</span> <span class="tag">confidence {{ f.confidence }}</span></summary>
+<p><b>Location:</b> {{ f.url or f.asset }}<br><b>Detected by:</b> {{ f.sources|join(', ') }}{% if f.cwe %}<br><b>CWE:</b> {{ f.cwe|join(', ') }}{% endif %}{% if f.cve %}<br><b>CVE:</b> {{ f.cve|join(', ') }}{% endif %}{% if f.cvss %}<br><b>CVSS:</b> {{ f.cvss }}{% endif %}{% if f.epss %}<br><b>EPSS:</b> {{ f.epss }}{% endif %}{% if f.kev %}<br><b>CISA KEV: yes (known exploited)</b>{% endif %}</p>
+{% if f.description %}<p>{{ f.description }}</p>{% endif %}{% if f.impact %}<p><b>Impact:</b> {{ f.impact }}</p>{% endif %}
+{% if f.evidence %}<b>Evidence</b><pre>{{ f.evidence }}</pre>{% endif %}
+{% if f.remediation %}<p><b>Remediation:</b> {{ f.remediation }}</p>{% endif %}</details>{% endfor %}
+{% if fp %}<h3>Suppressed as false positives ({{ fp|length }})</h3><ul>{% for f in fp %}<li>{{ f.title }} &mdash; {{ f.url }}</li>{% endfor %}</ul>{% endif %}
+
+{% if diff %}<h2>5. Changes since previous scan</h2><div class="card">New: {{ diff.new|length }} &middot; Fixed: {{ diff.fixed|length }} &middot; Still open: {{ diff.persistent|length }} &middot; Regressions (new medium+): {{ diff.regressions|length }}</div>
+{% for f in diff.new %}<div>NEW <span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</div>{% endfor %}
+{% for f in diff.fixed %}<div>FIXED {{ f.title }}</div>{% endfor %}{% endif %}
+
+<h2>6. Assessment coverage and limitations</h2>
+<table><tr><th>Capability</th><th>Status</th><th>Covered by</th><th>Needs / limitation</th></tr>
+{% for r in coverage.rows %}<tr><td>{{ r.name }}</td><td class="{{ r.status }}"><b>{{ r.status|replace('_',' ') }}</b></td><td>{{ r.covered_by|join(', ') or '-' }}</td><td>{{ r.needs }} {{ r.note }}{% if r.detail and r.detail!='ok' %}<br><small>{{ r.detail }}</small>{% endif %}</td></tr>{% endfor %}</table>
+
+<h2>7. Tool execution status</h2>
+<table><tr><th>Tool</th><th>Status</th><th>Findings</th><th>Detail</th></tr>
+{% for t in tools %}<tr><td>{{ t.tool }}</td><td>{{ t.status }}</td><td>{{ t.findings }}</td><td>{{ t.detail }}</td></tr>{% endfor %}</table>
+{% if summary.intel %}<p>Threat-intel enrichment: KEV={{ summary.intel.kev }}, EPSS={{ summary.intel.epss }}</p>{% endif %}
+
+<h2>8. Asset inventory</h2>
+<table><tr><th>Type</th><th>Value</th><th>Details</th></tr>{% for a in assets %}<tr><td>{{ a.type }}</td><td>{{ a.value }}</td><td>{{ a.get('server','') }} {{ a.get('tech','') }} {{ a.get('service','') }} {{ a.get('status','') }}</td></tr>{% endfor %}</table>
+
+<h2>9. Risk methodology</h2><div class="card">{{ methodology }}</div>
+</main></body></html>
