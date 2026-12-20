@@ -319,4 +319,65 @@ class ZAP(Adapter):
         return out, []
 
 
-ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP)}
+def _url_lines(text: str):
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(("http://", "https://")) and len(line) < 2000 and " " not in line:
+            yield line
+
+
+class Katana(Adapter):
+    """ProjectDiscovery's crawler: complements the built-in crawler by reading JavaScript files for endpoints.
+    GET only (no form filling), exact host only, depth/time bounded, never follows logout/delete/pay-style links."""
+    id, kind, timeout, min_profile = "katana", "url", 420, "active_safe"
+    categories = ["recon-crawl"]
+
+    def command(self, target, outfile, rps, profile):
+        return ["katana", "-u", target, "-d", "3", "-jc", "-jsonl", "-silent", "-fs", "fqdn", "-rl", str(max(1, int(rps))), "-c", "5",
+                "-ct", "300", "-timeout", "10", "-cos", r"(?i)(log ?out|sign ?out|delete|remove|cancel|checkout|payment|/pay\b)",
+                "-ef", "png,jpg,jpeg,gif,svg,ico,woff,woff2,ttf,css,mp4,mp3,pdf"]
+
+    def parse(self, raw, target, file_text):
+        host, seen, assets = _host(target), set(), []
+        for d in _jsonl(raw):
+            req = d.get("request") or {}
+            u = req.get("endpoint") or ""
+            if not u.startswith(("http://", "https://")) or _host(u) != host or u in seen:
+                continue
+            seen.add(u)
+            if len(assets) < 2000:
+                assets.append({"type": "endpoint", "value": u, "source": "katana", "via": req.get("tag", "")})
+        return [], assets
+
+
+class _History(Adapter):
+    """Old URLs from public web archives. Sends NOTHING to the target. AEGIS later checks which interesting ones still answer."""
+    kind, min_profile = "domain", "passive"
+    categories = ["recon-urls"]
+
+    def parse(self, raw, target, file_text):
+        host, seen, assets = target, set(), []
+        for u in _url_lines(raw + "\n" + file_text):
+            if _host(u) != host or u in seen:
+                continue
+            seen.add(u)
+            if len(assets) < 20000:
+                assets.append({"type": "historic_url", "value": u, "source": self.id})
+        return [], assets
+
+
+class Gau(_History):
+    id, timeout = "gau", 240
+
+    def command(self, target, outfile, rps, profile):
+        return ["gau", "--threads", "2", "--timeout", "30", "--providers", "wayback,commoncrawl,otx,urlscan", target]
+
+
+class Waybackurls(_History):
+    id, timeout = "waybackurls", 240
+
+    def command(self, target, outfile, rps, profile):
+        return ["waybackurls", "-no-subs", target]
+
+
+ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP, Katana, Gau, Waybackurls)}

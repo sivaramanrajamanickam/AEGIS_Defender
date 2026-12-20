@@ -185,6 +185,25 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
 
         await asyncio.gather(*(run_tool(c) for c in selected))
 
+        # ---- old archived URLs: which still answer today? (only with profile active_safe or higher: it sends GET requests) -------------
+        hist = [a["value"] for a in assets if a.get("type") == "historic_url"]
+        if hist and "aegis-history" not in done_tools:
+            hist = list(dict.fromkeys(hist))
+            if PROFILE_ORDER[profile] >= PROFILE_ORDER["active_safe"]:
+                from .modules import history
+                try:
+                    hf, detail = await history.verify(guard, tgt.url, hist)
+                    status = "ok"
+                except Exception as e:
+                    hf, detail, status = [], f"{type(e).__name__}: {str(e)[:160]}", "failed"
+            else:
+                hf, detail, status = [], f"{len(hist)} archived URLs found; live check skipped (needs profile active_safe)", "skipped"
+            all_findings.extend(hf)
+            assets[:] = [a for a in assets if a.get("type") != "historic_url"] + [{"type": "historic_url", "value": u, "source": "web archive"} for u in hist[:300]]
+            _save(store, scan_id, "aegis-history", status, detail, "", 0.0, len(hf), hf)
+            tool_summary.append({"tool": "aegis-history", "status": status, "detail": detail})
+            note("aegis-history", f"{status}: {detail}")
+
         # ---- known CVEs for detected server software (NVD) ----------------------------------------------------------------
         if enrich and "aegis-vulns" not in done_tools:
             from . import vulns

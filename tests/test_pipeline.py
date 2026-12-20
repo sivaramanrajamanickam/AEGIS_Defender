@@ -62,3 +62,47 @@ def test_audit_log_records_scope_decisions(store, weak_url):
     with store.session() as s:
         kinds = {a.kind for a in s.query(AuditEvent)}
     assert {"target_registered", "scan_started", "scope_allow", "scan_finished"} <= kinds
+
+
+# ------------------------------------------------------------------ gau / waybackurls / katana adapters ---
+def test_history_and_katana_adapters_parse():
+    from aegis.adapters import ADAPTERS
+    gau = ADAPTERS["gau"]()
+    raw = "https://school.test/a\nhttps://school.test/backup.sql\nhttps://other.test/x\nnot a url\nhttps://school.test/a\n"
+    f, assets = gau.parse(raw, "school.test", "")
+    assert f == [] and [a["value"] for a in assets] == ["https://school.test/a", "https://school.test/backup.sql"]      # in-scope host only, de-duplicated
+    assert gau.command("school.test", "", 5, "passive")[-1] == "school.test" and ADAPTERS["waybackurls"]().command("school.test", "", 5, "passive")[:2] == ["waybackurls", "-no-subs"]
+    kat = ADAPTERS["katana"]()
+    out = '{"request":{"method":"GET","endpoint":"https://school.test/api/x","tag":"js"}}\n{"request":{"endpoint":"https://evil.test/y"}}\nnot json\n'
+    f, assets = kat.parse(out, "https://school.test/", "")
+    assert [a["value"] for a in assets] == ["https://school.test/api/x"]
+    cmd = " ".join(kat.command("https://school.test/", "", 5, "active_safe"))
+    assert "-fs fqdn" in cmd and "-aff" not in cmd and "log ?out" in cmd         # exact host, no automatic form filling, logout-style links skipped
+    assert kat.min_profile == "active_safe" and gau.min_profile == "passive"
+
+
+def test_history_live_check_ignores_catch_all_pages():
+    import asyncio, threading, time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from aegis.modules import history
+    from aegis.scope import Authorisation, Scope, ScopeGuard
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            if self.path == "/backup.sql":
+                body, ct = b"INSERT INTO users VALUES ('a','b');" * 20, "application/sql"
+            else:                                     # single-page app: HTTP 200 for every other path
+                body, ct = b"<html><title>SEMS</title>" + b"x" * 500 + b"</html>", "text/html"
+            self.send_response(200); self.send_header("Content-Type", ct); self.end_headers(); self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    g = ScopeGuard(Scope(include_hosts=["127.0.0.1"], allow_private_ips=True, max_rps=500), Authorisation("T", "Lab authorisation TEST-009 history", time.time() + 3600, "active_safe"))
+    urls = [f"{base}/backup.sql", f"{base}/admin/", f"{base}/old/", f"{base}/logo.png", f"{base}/", f"{base}/db.bak"]
+    fs, detail = asyncio.run(history.verify(g, base, urls))
+    srv.shutdown()
+    titles = [f.title for f in fs]
+    assert len(fs) == 1 and "backup.sql" in titles[0] and fs[0].severity == "high"      # /admin/, /old/, /db.bak look like the catch-all page: not reported
+    assert "still answer" in detail
+    assert history.pick([f"{base}/a.png", f"{base}/x.env", f"{base}/phpmyadmin/"], 10)[0][1] == "file"

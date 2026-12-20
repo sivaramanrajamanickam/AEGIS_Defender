@@ -11,7 +11,7 @@ srv = serve(Weak)
 store = Store(f"sqlite:///{tempfile.mkdtemp()}/live.db")
 tid = register_target(store, f"http://127.0.0.1:{srv.server_port}", Scope(["127.0.0.1"], allow_private_ips=True, max_rps=50),
                       Authorisation("AEGIS CI", "Own local test server, CI live-tool verification", time.time() + 3600, "active_safe"))
-want = os.environ.get("WANT", "nmap,nuclei,zap,semgrep,gitleaks,trivy").split(",")
+want = os.environ.get("WANT", "nmap,nuclei,zap,semgrep,gitleaks,trivy,katana,gau,waybackurls").split(",")
 sid = asyncio.run(run_scan(store, tid, tools=want, repo=os.getcwd(), enrich=False, max_parallel=2,
                            progress=lambda t, m: print(f"[{t}] {m}", flush=True)))
 bad = []

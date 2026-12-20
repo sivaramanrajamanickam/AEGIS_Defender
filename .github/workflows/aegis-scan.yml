@@ -39,6 +39,9 @@ jobs:
           go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
           go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
           go install github.com/zricethezav/gitleaks/v8@latest
+          go install github.com/projectdiscovery/katana/cmd/katana@latest
+          go install github.com/lc/gau/v2/cmd/gau@latest
+          go install github.com/tomnomnom/waybackurls@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
           git clone --depth 1 https://github.com/testssl/testssl.sh /opt/testssl && sudo ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh

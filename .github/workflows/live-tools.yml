@@ -4,7 +4,7 @@ name: Live tool verification
 on:
   workflow_dispatch:
     inputs:
-      want: {description: 'Comma list of adapters', default: 'nmap,nuclei,zap,semgrep,gitleaks,trivy'}
+      want: {description: 'Comma list of adapters', default: 'nmap,nuclei,zap,semgrep,gitleaks,trivy,katana,gau,waybackurls'}
   schedule: [{cron: "41 4 * * 1"}]
 permissions:
   contents: read
@@ -24,11 +24,19 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq nmap
           go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
           go install github.com/zricethezav/gitleaks/v8@latest
+          go install github.com/projectdiscovery/katana/cmd/katana@latest
+          go install github.com/lc/gau/v2/cmd/gau@latest
+          go install github.com/tomnomnom/waybackurls@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
           docker pull ghcr.io/zaproxy/zaproxy:stable
       - run: aegis update
       - run: aegis tools
+      - name: Archive tools smoke test (public archives only; nothing is sent to any target)
+        run: |
+          gau --version || true
+          gau --threads 2 --timeout 30 --providers wayback example.com | head -5; echo "gau exit=${PIPESTATUS[0]}"
+          waybackurls -no-subs example.com | head -5; echo "waybackurls exit=${PIPESTATUS[0]}"
       - name: Run adapters live
         env: {WANT: "${{ inputs.want }}"}
         run: python tests/live_e2e.py
