@@ -1,0 +1,31 @@
+name: Live tool verification
+# Installs the real scanners and runs every adapter against AEGIS's own local test server + this repo.
+# Proves each adapter executes and parses real output. Never touches external hosts.
+on:
+  workflow_dispatch:
+  schedule: [{cron: "41 4 * * 1"}]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-go@v5
+        with: {go-version: stable}
+      - run: pip install -e ".[dev]" semgrep
+      - name: Install scanners
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nmap
+          go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+          go install github.com/zricethezav/gitleaks/v8@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          docker pull ghcr.io/zaproxy/zaproxy:stable
+      - run: aegis update
+      - run: aegis tools
+      - name: Run adapters live
+        run: python tests/live_e2e.py
