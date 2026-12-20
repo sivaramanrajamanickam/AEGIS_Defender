@@ -39,13 +39,20 @@ jobs:
       - name: Show what AEGIS found on this real Windows machine
         shell: pwsh
         run: |
-          $f = Get-ChildItem "$env:USERPROFILE\Documents\AEGIS_reports\pc_*.json" | Select-Object -First 1
+          $f = Get-ChildItem "$env:USERPROFILE\Documents\AEGIS_reports\pc_*.json" | Where-Object { $_.Name -notlike "*_raw.json" } | Select-Object -First 1
           $j = Get-Content $f.FullName -Raw | ConvertFrom-Json
           "findings: $($j.findings.Count)"
+          if ($j.findings.Count -lt 3) { throw "implausibly few findings from a real Windows host" }
+          "open ports recorded: " + (@($j.assets | Where-Object { $_.type -eq "open_port" }).Count)
           $j.findings | Sort-Object severity | ForEach-Object { "{0,-8} {1}" -f $_.severity, $_.title }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: windows-host-audit, path: "client.json\nclient_report.*\n~/Documents/AEGIS_reports/*"}
+        with:
+          name: windows-host-audit
+          path: |
+            client.json
+            client_report.*
+            ~/Documents/AEGIS_reports/*
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -79,8 +86,14 @@ jobs:
           titles=[f["title"] for f in rep["findings"]]
           print(len(titles),"findings"); print("\n".join(titles[:40]))
           assert any("webshell" in t.lower() or "backdoor" in t.lower() for t in titles), "planted webshell not detected"
-          tools={t["tool"]:t for t in rep["tools"]}; print({k:v["status"]+": "+v["detail"] for k,v in tools.items()})
+          print(rep["coverage"]["summary"])
+          assert any("EICAR" in t for t in titles), "ClamAV did not flag the EICAR test file"
+          assert any("Lynis" in t for t in titles), "Lynis produced nothing"
           PY
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: linux-host-audit, path: "raw.json\nlinux_report.*"}
+        with:
+          name: linux-host-audit
+          path: |
+            raw.json
+            linux_report.*
