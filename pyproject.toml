@@ -12,7 +12,7 @@ dependencies = [
   "jinja2>=3.1",
   "psutil>=5.9",
   "dnspython>=2.4",
-  "defusedxml>=0.7",
+  "defusedxml>=0.7.1",
 ]
 
 [project.optional-dependencies]
