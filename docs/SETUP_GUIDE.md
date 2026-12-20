@@ -1,6 +1,15 @@
-# AEGIS - Setup and Use, step by step
+# AEGIS Defender - Complete Setup and Usage Guide
 
-Written for Windows 10/11 (your ThinkPad). Linux/macOS notes are at the end. Nothing here needs coding.
+Written for Windows 10/11. Linux notes are in Part 3. Nothing here needs coding.
+
+**Contents:** 0 What AEGIS is (and costs) | 1 Install | 2 Scan a client website (crawl, signed-in, JavaScript sites, ZAP) | 3 Check a PC, laptop or server (ports, malware, software CVEs) | 4 GitHub runs | 5 Updates | 6 Quick command reference | 7 Troubleshooting | 8 Limits to tell clients
+
+---
+## Part 0 - What AEGIS is
+A set of free tools behind one dashboard. It finds weaknesses in a client's website or computer, says in plain words why each matters, and gives the exact steps and copy-paste snippets to fix it, so you can explain it to the client and repair it yourself.
+- **Cost:** everything built in is free. ZAP replaces Burp Pro; Semgrep replaces CodeQL. Optional: a free NVD key (Part 3) makes software-CVE lookups much faster. GitHub free minutes limit heavy scans on GitHub (Part 4).
+- **What a CVE is:** a public ID (e.g. CVE-2024-1234) for one known flaw in a specific product version. AEGIS matches the client's software versions against these lists and marks the ones attackers are actively exploiting (CISA KEV).
+- **Honesty rule:** AEGIS never says a site is "secure". Every report lists what was tested and what was NOT.
 
 ## What you need
 - A Windows 10/11 laptop with internet, about 2 GB free disk (10 GB more only if you add Docker).
@@ -55,7 +64,7 @@ Passwords stay in memory for that scan only. They are never saved, never in repo
 
 **Safety brake.** If the site answers "slow down" (HTTP 429/503) or stops responding, AEGIS halves its request rate, waits, and stops the crawl after repeated warnings. The report says so.
 
-What this does **not** do: it does not click buttons, fill forms, upload files, test checkout or other business logic, or find pages that only appear through JavaScript. Those need a human tester. The coverage table in each report says so.
+What this does **not** do: it does not click buttons, fill or submit forms (except the one login), upload files, or test checkout and other business logic; pages that only appear after clicking, typing or scrolling are not found. Those need a human tester. The coverage table in each report says so.
 
 ### Reading the Fix list
 - **Fix these first** - the top items, ordered by real risk (severity x how certain AEGIS is x whether attackers are exploiting it now).
@@ -86,7 +95,15 @@ Add malware checking of a folder (e.g. a website folder): in the dashboard **Com
 
 **Linux:** `sudo aegis host --lynis` (installs nothing; uses Lynis/ClamAV if present: `sudo apt install lynis clamav`).
 
-Limits: this is a point-in-time check of settings and connections. It does not match installed software to CVEs yet, and it does not watch behaviour over time (use Wazuh/osquery for that - see roadmap).
+### Known flaws in installed software (CVE matching)
+Each audit also checks installed software against public vulnerability databases (needs internet; use `--offline` to skip).
+- **Windows:** about 23 common apps are matched (Chrome, Firefox, Edge, 7-Zip, WinRAR, Notepad++, PuTTY, VLC, Git, Python, Node.js, Zoom, TeamViewer, AnyDesk and others) via NVD. Apps not in that list are shown as *not assessed*, never as safe. Matches are tagged **Likely** (name-to-product matching is a best guess), and ones attackers are exploiting are flagged.
+- **Linux:** every Debian/Ubuntu/Alpine package is checked via OSV.dev; only advisories that already have a fixed version are listed, so the fix is simply "update".
+- **Websites:** server software the site reveals (Apache, nginx, PHP, WordPress, IIS...) is matched too, but only when the version is visible.
+- **Speed tip:** NVD allows about one lookup per 6.5 s without a key. Get a free key at https://nvd.nist.gov/developers/request-an-api-key and set it once: `setx NVD_API_KEY yourkey` (then reopen the window). A failed lookup is reported as "NOT checked", never as clean.
+- Always confirm a CVE on https://nvd.nist.gov before telling a client.
+
+Limits: this is a point-in-time check. It does not watch behaviour over time (use Wazuh/osquery for that).
 
 ---
 ## Part 4 - Heavy scanners for free on GitHub (no load on your laptop)
@@ -102,7 +119,32 @@ This runs ZAP, Nuclei, Nmap, testssl and the AEGIS checks on GitHub's machines. 
 - To get new AEGIS code: `git pull` in the folder (or download the ZIP again), then run `1_SETUP.bat` again.
 
 ---
-## Troubleshooting
+## Part 6 - Quick command reference
+Open a command window in the AEGIS folder and prefix with `.venv\Scripts\` (the .bat files do this for you).
+
+| Task | Command |
+|---|---|
+| Normal scan (crawls the site) | `aegis scan https://client.example --authorised-by "Client" --statement "email 18 Dec ref PT-042"` |
+| Bigger crawl | add `--crawl-pages 400 --crawl-depth 6` |
+| Home page only | add `--no-crawl` |
+| Include sub-sites | add `--include client.example --include "*.client.example"` |
+| Signed in as two roles | add `--account user:alice --account admin:bob --accounts-authorised` (asks for each password, hidden; or set env `AEGIS_PASS_USER`, `AEGIS_PASS_ADMIN`) |
+| Custom login page / JSON login | add `--login-url https://client.example/login` (and `--login-mode json`) |
+| JavaScript sites | add `--js-crawl` |
+| Input probes + rate-limit tests | `--profile advanced --approve-advanced` |
+| ZAP active attacks (test copy only) | `--profile advanced --approve-advanced --zap-active` |
+| Skip internet lookups | `--offline` |
+| Audit this PC | `aegis host` (`--check-updates`, `--malware-path C:\site`, `--lynis` on Linux) |
+| Analyse a client's collector file | `aegis host --import HOST_aegis.json --authorised-by "Client" --statement "ref ..."` |
+| Scan a folder for malware | `aegis malware-scan C:\inetpub\wwwroot` |
+| Re-open / compare reports | `aegis report SCAN_ID --previous OLD_SCAN_ID --format html` |
+| Refresh threat intel | `aegis update` |
+| Dashboard | `aegis serve` |
+
+Settings: `AEGIS_TOKEN` (dashboard password), `AEGIS_DB` (database; default local SQLite file), `NVD_API_KEY` (faster CVE lookups). Passwords for test accounts are never stored.
+
+---
+## Part 7 - Troubleshooting
 | Symptom | Fix |
 |---|---|
 | "Python not found" after install | Close the window, run `1_SETUP.bat` again |
@@ -112,6 +154,21 @@ This runs ZAP, Nuclei, Nmap, testssl and the AEGIS checks on GitHub's machines. 
 | Many tools show "not installed" | Expected. Install what you want, or use Part 4. Reports list what could not be tested |
 | Audit shows "not assessed" items | Run `4_AUDIT_THIS_PC.bat` and click Yes on the Administrator prompt |
 | Windows warns about the .bat file | Open it in Notepad to read it; right-click > Properties > Unblock |
+| Report says "Authenticated testing NOT performed" | Wrong username/password, locked account, or login not recognised. AEGIS tried once and stopped. Check the credentials, give the login page address, or paste a session cookie |
+| Login works in the browser but not in AEGIS | The site likely uses MFA/SSO/CAPTCHA: log in yourself, copy the session cookie, paste it in the cookie box |
+| "JavaScript crawl NOT performed" | Run `1_SETUP.bat` again (installs the helper) and make sure Edge or Chrome is installed |
+| Crawl "STOPPED by page limit" | Raise `--crawl-pages`, or accept: the report states there may be more pages |
+| Crawl "stopped so as not to harm the site" | The server asked AEGIS to slow down. Lower max requests/second and retry off-peak |
+| ZAP says "NOT signed in" | Only the public part was scanned by ZAP. Check the reason in that line |
+| Software CVE check shows "NOT checked" | No internet or NVD busy: re-run, or set `NVD_API_KEY` |
+| A listed CVE looks wrong or too old | Matching is by product name: treat as Likely and check on nvd.nist.gov |
+
+---
+## Part 8 - What to tell clients about limits
+- AEGIS shows what an outsider (and, with test accounts, a logged-in user) can reach. It does not prove a site is secure.
+- Business logic (prices, coupons, workflows), MFA flows, file uploads and anything needing human judgement still need manual testing.
+- Findings tagged **Likely** or **Needs manual check** must be verified by a person before being reported as fact.
+- Active ZAP scanning can create junk data: only on a test copy or with explicit written agreement.
 
 ## Legal reminder
 Only test systems you own or have written permission to test. Host audits of someone else's computer need their consent too.
