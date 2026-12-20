@@ -1,3 +1,5 @@
+> **New here? Start with [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md)** - step-by-step Windows setup with double-click `.bat` files.
+
 # AEGIS Defender
 
 Unified, automated website security assessment suite for consultants. Give it an **authorised** target; it runs the
