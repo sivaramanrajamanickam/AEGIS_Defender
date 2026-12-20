@@ -31,20 +31,34 @@ CAPABILITIES = [
     ("deps", "Dependency vulnerabilities / IaC", ["trivy"], "source repository path", ""),
     ("authz", "Authentication, authorisation & role-permission matrix", [], "authorised test accounts per role", "NOT IMPLEMENTED yet - manual testing required"),
     ("logic", "Business-logic flaws", [], "human tester", "Cannot be automated reliably - manual"),
-    ("ratelimit", "Rate limiting / brute-force protection", [], "profile advanced + test account", "NOT IMPLEMENTED yet"),
+    ("ratelimit", "Rate limiting / brute-force protection", ["web:ratelimit-burst", "web:ratelimit-login"], "profile advanced (explicit approval)", "Home-page burst and login-form throttling with a random non-existent user; no real accounts touched"),
     ("insider", "Insider threat / admin activity / persistence", [], "Wazuh/osquery agent or log access", "NOT IMPLEMENTED yet (needs host access)"),
-    ("malware", "Malware & file integrity", [], "host access (ClamAV/YARA/AIDE)", "NOT IMPLEMENTED yet (needs host access)"),
-    ("cloud", "Cloud / container configuration", [], "cloud credentials (read-only) / cluster access", "NOT IMPLEMENTED yet"),
+    ("malware", "Malware indicators in served pages/scripts", ["web:malware-page"], "", "Signature/heuristic only; a clean result does not prove a site is clean. Server-side files: use host audit / aegis malware-scan"),
+    ("cloud", "Cloud exposure: public buckets, dangling DNS", ["web:cloud-buckets", "web:dangling-dns"], "profile active_safe", "No credentials needed. Account configuration audit (IAM, logging, encryption) needs Prowler with read-only credentials"),
+    ("api-exposure", "Unauthenticated API / data-store / debug endpoint exposure", ["web:api-exposure"], "profile active_safe", "Read-only GETs on a curated path list plus endpoints found by crawling; cannot judge business intent - results are needs_manual unless data is plainly sensitive"),
 ]
 
 
-def compute(checks: list[dict], tool_results: list[dict]) -> dict:
+HOST_CAPABILITIES = [
+    ("host-config", "Operating-system hardening (firewall, remote access, UAC/sudo, SSH, kernel settings)", ["host:collect"], "", "Reads settings only; does not test whether they work"),
+    ("host-patch", "Operating-system patch level & support status", ["host:collect"], "", "Windows: pending updates need -CheckUpdates; Linux: package manager data"),
+    ("host-malware", "Malware protection state & threat history", ["host:collect"], "", "Reports AV state/detections; use `aegis malware-scan` or ClamAV for a file scan"),
+    ("host-persistence", "Persistence & suspicious startup items", ["host:collect"], "", "Heuristic; needs a human to judge each item"),
+    ("host-network", "Listening services / network exposure", ["host:collect"], "", "Local view; confirm from outside with an external scan"),
+    ("host-privileged", "Elevated-rights collection (BitLocker, Secure Boot, SMB, root-only files)", ["host:privileged"], "run as Administrator / root", "Skipped items are listed explicitly"),
+    ("host-apps", "Third-party application vulnerabilities", [], "authenticated vulnerability scanner (OpenVAS/Wazuh/Nessus)", "NOT IMPLEMENTED: installed software is collected but not matched to CVEs yet"),
+    ("host-behaviour", "Insider threat / live behaviour monitoring", [], "Wazuh/osquery agent over time", "NOT IMPLEMENTED: point-in-time audit only"),
+]
+
+
+def compute(checks: list[dict], tool_results: list[dict], caps=None) -> dict:
     """checks: [{id, status, detail}] from web audit; tool_results: [{tool,status,detail}]."""
     done = {f"web:{c['id']}": c for c in checks}
+    done.update({f"host:{c['id']}": c for c in checks})
     for t in tool_results:
         done[t["tool"]] = t
     rows = []
-    for cid, name, by, needs, note in CAPABILITIES:
+    for cid, name, by, needs, note in (caps or CAPABILITIES):
         if not by:
             rows.append({"id": cid, "name": name, "status": "not_assessed", "covered_by": [], "needs": needs, "note": note,
                          "detail": "No automated coverage in AEGIS for this capability."})

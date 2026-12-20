@@ -38,7 +38,7 @@ tools:
   - {id: testssl, name: testssl.sh, repo: testssl/testssl.sh, cats: [tls-ciphers], licence: GPL-2.0, cost: free, bin: testssl.sh, bin_alt: [testssl], ver: "--version", image: drwetter/testssl.sh, adapter: testssl}
   - {id: greenbone, name: Greenbone Community Edition (OpenVAS), repo: greenbone/openvas-scanner, cats: [network-vulns], licence: GPL-2.0+, cost: free, bin: null, adapter: null, notes: "Community feed free; very heavy (several GB RAM). Remote worker only"}
   - {id: openscap, name: OpenSCAP, repo: OpenSCAP/openscap, cats: [host-hardening], licence: LGPL-2.1, cost: free, bin: oscap, adapter: null}
-  - {id: lynis, name: Lynis, repo: CISOfy/lynis, cats: [host-hardening], licence: GPL-3.0, cost: "free (Lynis Enterprise is paid)", bin: lynis, adapter: null, notes: Needs shell on the server}
+  - {id: lynis, name: Lynis, repo: CISOfy/lynis, cats: [host-hardening], licence: GPL-3.0, cost: "free (Lynis Enterprise is paid)", bin: lynis, adapter: null, notes: "Used by aegis host / malware-scan (host runner), not a website adapter", notes: Needs shell on the server}
   - {id: tshark, name: Wireshark/TShark, repo: wireshark/wireshark, cats: [traffic-analysis], licence: GPL-2.0+, cost: free, bin: tshark, adapter: null}
   - {id: prowler, name: Prowler, repo: prowler-cloud/prowler, cats: [cloud-config], licence: Apache-2.0, cost: "free CLI (Prowler Cloud SaaS is paid)", bin: prowler, adapter: null}
   - {id: scoutsuite, name: ScoutSuite, repo: nccgroup/ScoutSuite, cats: [cloud-config], licence: GPL-2.0, cost: free, bin: scout, adapter: null}
@@ -53,7 +53,7 @@ tools:
   - {id: yara, name: YARA, repo: VirusTotal/yara, cats: [malware-indicators], licence: BSD-3, cost: free, bin: yara, ver: "--version", adapter: null}
   - {id: osquery, name: osquery, repo: osquery/osquery, cats: [host-inventory, insider-threat], licence: "Apache-2.0 / GPL-2.0", cost: free, bin: osqueryi, adapter: null, notes: Needs install on the client host}
   - {id: velociraptor, name: Velociraptor, repo: Velocidex/velociraptor, cats: [forensics, insider-threat], licence: AGPL-3.0, cost: free, bin: null, adapter: null, notes: Powerful - deploy only with explicit written client consent}
-  - {id: clamav, name: ClamAV, repo: Cisco-Talos/clamav, cats: [malware-indicators], licence: GPL-2.0, cost: free, bin: clamscan, ver: "--version", adapter: null}
+  - {id: clamav, name: ClamAV, repo: Cisco-Talos/clamav, cats: [malware-indicators], licence: GPL-2.0, cost: free, bin: clamscan, ver: "--version", adapter: null, notes: "Used by aegis host / malware-scan (host runner), not a website adapter"}
   - {id: aide, name: AIDE, repo: aide/aide, cats: [fim], licence: GPL-2.0, cost: free, bin: aide, adapter: null}
   - {id: defectdojo, name: DefectDojo, repo: DefectDojo/django-DefectDojo, cats: [vuln-management], licence: BSD-3 (OSS edition), cost: "free OSS; Pro edition is paid", bin: null, adapter: null, notes: AEGIS has its own register; DefectDojo import is an optional export target}
   - {id: faraday, name: Faraday Community, repo: infobyte/faraday, cats: [vuln-management], licence: GPL-3.0, cost: "free community; paid tiers exist", bin: null, adapter: null}

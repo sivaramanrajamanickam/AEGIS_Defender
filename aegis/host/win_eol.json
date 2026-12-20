@@ -1,0 +1,40 @@
+{
+ "verified": "2026-12-20 against Microsoft Lifecycle / release-health reporting; re-check https://learn.microsoft.com/lifecycle - dates change and Windows 10 ESU enrolment cannot be detected by AEGIS",
+ "builds": {
+  "19045": {
+   "name": "Windows 10 22H2",
+   "home_pro_end": "2025-10-14",
+   "enterprise_end": "2025-10-14"
+  },
+  "19044": {
+   "name": "Windows 10 21H2",
+   "home_pro_end": "2023-06-13",
+   "enterprise_end": "2024-06-11"
+  },
+  "22000": {
+   "name": "Windows 11 21H2",
+   "home_pro_end": "2023-10-10",
+   "enterprise_end": "2024-10-08"
+  },
+  "22621": {
+   "name": "Windows 11 22H2",
+   "home_pro_end": "2024-10-08",
+   "enterprise_end": "2025-10-14"
+  },
+  "22631": {
+   "name": "Windows 11 23H2",
+   "home_pro_end": "2025-11-11",
+   "enterprise_end": "2026-11-10"
+  },
+  "26100": {
+   "name": "Windows 11 24H2",
+   "home_pro_end": "2026-10-13",
+   "enterprise_end": "2027-10-12"
+  },
+  "26200": {
+   "name": "Windows 11 25H2",
+   "home_pro_end": "2027-10-13",
+   "enterprise_end": "2028-10-10"
+  }
+ }
+}

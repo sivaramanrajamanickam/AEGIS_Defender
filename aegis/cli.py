@@ -75,6 +75,49 @@ def cmd_update(a):
     return 0 if all(r["status"] != "failed" for r in res) else 1
 
 
+def _host_finish(store, sid, out):
+    open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
+    open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
+    open(out.replace(".html", ".csv"), "w").write(report.csv_report(store, sid))
+    fs = [f for f in store.findings(sid) if f["verification"] != "false_positive"]
+    print(f"\nAudit {sid} done: {len(fs)} findings. Report: {out} (+ .json .csv)")
+
+
+def cmd_host(a):
+    from .host import runner
+    store = Store()
+    try:
+        if a.import_file:
+            data = runner.load_report(a.import_file)
+        else:
+            print("Collecting settings from this computer (read-only)...", flush=True)
+            data = runner.collect_local(check_updates=a.check_updates)
+            if a.save_raw:
+                open(a.save_raw, "w", encoding="utf-8").write(json.dumps(data))
+        extra = []
+        host = data["meta"]["hostname"]
+        if a.malware_path:
+            fs, tools, _ = runner.malware_scan(a.malware_path, host)
+            for t in tools:
+                extra.append((t["tool"], [f for f in fs if f.source == t["tool"]], t["detail"]))
+        if a.lynis and not a.import_file:
+            fs, t = runner.run_lynis(host)
+            extra.append(("lynis", fs, t["detail"]))
+        sid = runner.run_host_audit(store, data, a.authorised_by, a.statement, extra)
+    except runner.HostError as e:
+        print(f"ERROR: {e}", file=sys.stderr); return 2
+    _host_finish(store, sid, a.out or f"aegis_host_{sid}.html")
+    return 0
+
+
+def cmd_malware(a):
+    from .host import runner
+    store = Store()
+    sid = runner.run_malware_scan(store, a.path, a.authorised_by, a.statement)
+    _host_finish(store, sid, a.out or f"aegis_malware_{sid}.html")
+    return 0
+
+
 def cmd_serve(a):
     import uvicorn
     uvicorn.run("aegis.api:app", host=a.host, port=a.port)
@@ -103,6 +146,17 @@ def main(argv=None):
     u = sp.add_parser("update", help="Refresh threat intel + scanner rule/template databases")
     u.add_argument("--write-snapshot", help="Write KEV snapshot JSON here (used by the scheduled workflow)"); u.add_argument("--markdown", help="Write 'newly exploited' digest here")
     u.set_defaults(f=cmd_update)
+    h = sp.add_parser("host", help="Audit a computer (Windows 10/11 or Linux): settings, open ports, live connections. Read-only.")
+    h.add_argument("--authorised-by", default="self", help="Owner who consented (default: self = your own computer)")
+    h.add_argument("--statement", default="Audit of own computer by its owner", help="Consent reference for a client's machine")
+    h.add_argument("--import", dest="import_file", help="Analyse a report made by collect_windows.ps1 / collect_linux.py on another computer")
+    h.add_argument("--check-updates", action="store_true", help="Windows: ask Windows Update for pending updates (needs internet)")
+    h.add_argument("--malware-path", help="Also scan this folder for malware (web shells, miners, ClamAV if installed)")
+    h.add_argument("--lynis", action="store_true", help="Linux: also run Lynis if installed (run as root)")
+    h.add_argument("--save-raw", help="Save the raw collector JSON here"); h.add_argument("--out"); h.set_defaults(f=cmd_host)
+    m = sp.add_parser("malware-scan", help="Scan a folder (web root, uploads, downloads) for malware indicators")
+    m.add_argument("path"); m.add_argument("--authorised-by", default="self"); m.add_argument("--statement", default="Malware scan of folder by its owner")
+    m.add_argument("--out"); m.set_defaults(f=cmd_malware)
     sv = sp.add_parser("serve", help="Dashboard + API"); sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--port", type=int, default=8080); sv.set_defaults(f=cmd_serve)
     a = p.parse_args(argv)
     return a.f(a)

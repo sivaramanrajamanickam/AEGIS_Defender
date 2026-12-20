@@ -45,6 +45,7 @@ class Scope:
     exclude_paths: list[str] = field(default_factory=list)   # glob on URL path
     max_rps: float = 5.0
     allow_private_ips: bool = False                  # block SSRF-by-scanner by default
+    probe_cloud_names: bool = False                  # also test GUESSED bucket names (may belong to others) - opt-in
 
 
 class ScopeGuard:

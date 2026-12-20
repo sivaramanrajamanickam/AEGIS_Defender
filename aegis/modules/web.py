@@ -133,8 +133,13 @@ class WebAuditor:
         self.home: httpx.Response | None = None
         self.home_text = ""
         self._soft404 = None
+        self.js_texts: list[str] = []
 
     # ----- plumbing ---------------------------------------------------------
+    @staticmethod
+    def _rand() -> str:
+        return secrets.token_hex(4)
+
     def add(self, **kw):
         kw.setdefault("asset", self.host)
         kw.setdefault("source", "aegis-web")
@@ -204,6 +209,12 @@ class WebAuditor:
                 ("http-methods", "http-methods", "active_safe", self.check_methods),
                 ("directory-listing", "exposed-files", "active_safe", self.check_dirlist),
                 ("graphql", "api", "active_safe", self.check_graphql),
+                ("malware-page", "malware", "passive", self.check_malware_page),
+                ("api-exposure", "api", "active_safe", self.check_api_exposure),
+                ("cloud-buckets", "cloud", "active_safe", self.check_cloud_buckets),
+                ("dangling-dns", "cloud", "passive", self.check_dangling_dns),
+                ("ratelimit-burst", "rate-limiting", "advanced", self.check_ratelimit_burst),
+                ("ratelimit-login", "rate-limiting", "advanced", self.check_ratelimit_login),
             ]
             for cid, cat, prof, fn in steps:
                 await self._run_check(cid, cat, prof, fn)
@@ -468,6 +479,7 @@ class WebAuditor:
                 if not r or r.status_code != 200:
                     continue
                 body = r.text[:1_500_000]
+                self.js_texts.append(body)
             for name, (rx, sev) in SECRET_PATTERNS.items():
                 for m in list(rx.finditer(body))[:2]:
                     val = m.group(1) if name.startswith("Hard-coded") else m.group(0)
@@ -569,6 +581,35 @@ class WebAuditor:
             self.add(title="CORS allows the 'null' origin", category="cors", severity="medium", url=self.base + "/",
                      evidence="Origin: null -> ACAO: null", confidence="high", verification=CONF, cwe=["CWE-942"], rule_id="cors:null",
                      remediation="Never allow the null origin; sandboxed iframes and local files can use it.")
+
+    async def check_malware_page(self):
+        from . import malware
+        seen = set()
+        for text, url in [(self.home_text, self.base + "/")] + [(t, self.base + "/(script)") for t in self.js_texts]:
+            for f in malware.scan_page(text, url, self.host):
+                if f.rule_id not in seen:
+                    seen.add(f.rule_id)
+                    self.findings.append(f)
+
+    async def check_api_exposure(self):
+        from . import apiexpo
+        await apiexpo.check(self)
+
+    async def check_cloud_buckets(self):
+        from . import cloud
+        await cloud.check_buckets(self)
+
+    async def check_dangling_dns(self):
+        from . import cloud
+        await cloud.check_dangling_dns(self)
+
+    async def check_ratelimit_burst(self):
+        from . import ratelimit
+        await ratelimit.check_burst(self)
+
+    async def check_ratelimit_login(self):
+        from . import ratelimit
+        await ratelimit.check_login(self)
 
     async def _baseline404(self):
         if self._soft404 is None:

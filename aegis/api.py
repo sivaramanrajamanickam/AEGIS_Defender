@@ -105,6 +105,34 @@ async def start(req: ScanReq):
     return {"target_id": tid}
 
 
+class HostReq(BaseModel):
+    authorised_by: str = "self"
+    statement: str = "Audit of own computer by its owner"
+    check_updates: bool = False
+    malware_path: str | None = None
+    report: dict | None = None          # JSON produced by collect_windows.ps1 / collect_linux.py on another computer
+
+
+@app.post("/api/host/audit", dependencies=[Depends(auth)])
+async def host_audit(req: HostReq):
+    """Audit the computer AEGIS runs on (report=None) or analyse a report imported from a client's computer."""
+    from .host import runner
+    def work():
+        data = req.report if req.report is not None else runner.collect_local(check_updates=req.check_updates)
+        if (data.get("meta") or {}).get("collector") not in ("aegis-windows", "aegis-linux"):
+            raise runner.HostError("Not an AEGIS host report (missing meta.collector)")
+        extra = []
+        if req.malware_path and req.report is None:
+            fs, tools, _ = runner.malware_scan(req.malware_path, data["meta"]["hostname"])
+            extra = [(t["tool"], [f for f in fs if f.source == t["tool"]], t["detail"]) for t in tools]
+        return runner.run_host_audit(store, data, req.authorised_by, req.statement, extra)
+    try:
+        sid = await asyncio.to_thread(work)
+    except (runner.HostError, ScopeError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return {"scan_id": sid}
+
+
 @app.get("/api/scans", dependencies=[Depends(auth)])
 def scans():
     out = []

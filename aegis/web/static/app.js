@@ -5,14 +5,14 @@ const store = { get: (k, d) => { try { return localStorage.getItem(k) || d; } ca
 const el = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) k === "class" ? e.className = v : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : document.createTextNode(c)); return e; };
 async function api(p, o = {}) { const r = await fetch("/api" + p, { ...o, headers: { Authorization: "Bearer " + TOKEN, "Content-Type": "application/json" } }); if (r.status === 401) { login(); throw new Error("auth"); } if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); }
 const sevb = s => el("span", { class: "sev " + s }, s);
-const TABS = { scans: "Assessments", new: "New assessment", fix: "Fix list", coverage: "What was tested", intel: "New threats", tools: "Tools" };
+const TABS = { scans: "Assessments", new: "New assessment", host: "Computer audit", fix: "Fix list", coverage: "What was tested", intel: "New threats", tools: "Tools" };
 let tab = "scans", current = null, F = { sev: "", status: "open", q: "" };
 const STACKS = [["nginx", "Nginx"], ["apache", "Apache"], ["iis", "IIS"], ["node", "Node.js"], ["php", "PHP"], ["wordpress", "WordPress"], ["cloudflare", "Cloudflare"], ["dns", "DNS"], ["general", "Other / commands"]];
 const STATUS = { open: "To do", in_progress: "In progress", fixed: "Fixed", accepted_risk: "Accepted risk" };
 
 function nav() { $("#nav").replaceChildren(...Object.entries(TABS).map(([k, v]) => el("button", { class: k === tab ? "on" : "", onclick: () => { tab = k; render(); } }, v))); }
 function login() { $("#main").replaceChildren(el("div", { class: "card" }, el("h3", {}, "Sign in"), el("p", { class: "mu" }, "Enter the AEGIS_TOKEN shown in the server console."), el("input", { id: "tk", type: "password", style: "width:340px" }), " ", el("button", { class: "act", onclick: () => { TOKEN = $("#tk").value; sessionStorage.setItem("aegis_token", TOKEN); render(); } }, "Sign in"))); }
-async function render() { nav(); if (!TOKEN) return login(); try { await ({ scans, new: newScan, fix, coverage, intel, tools }[tab])(); } catch (e) { if (e.message !== "auth") $("#main").replaceChildren(el("div", { class: "card bad" }, "Error: " + e.message)); } }
+async function render() { nav(); if (!TOKEN) return login(); try { await ({ scans, new: newScan, host: hostAudit, fix, coverage, intel, tools }[tab])(); } catch (e) { if (e.message !== "auth") $("#main").replaceChildren(el("div", { class: "card bad" }, "Error: " + e.message)); } }
 function copyBtn(text) { const b = el("button", { class: "ghost copy", onclick: async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(text); b.textContent = "Copied ✓"; } catch { b.textContent = "Select & copy manually"; } setTimeout(() => b.textContent = "Copy", 1800); } }, "Copy"); return b; }
 async function download(url, name) { const r = await fetch(url, { headers: { Authorization: "Bearer " + TOKEN } }); const b = URL.createObjectURL(await r.blob()); const a = el("a", { href: b, download: name }); document.body.append(a); a.click(); a.remove(); }
 async function openReport(id, client) { const r = await fetch(`/api/scans/${id}/report.html${client ? "?client=true" : ""}`, { headers: { Authorization: "Bearer " + TOKEN } }); const u = URL.createObjectURL(new Blob([await r.text()], { type: "text/html" })); window.open(u, "_blank"); }
@@ -25,6 +25,18 @@ async function scans() {
     el("div", {}, ...Object.entries(s.counts).map(([k, v]) => [sevb(k), ` ${v}  `])), el("div", { style: "flex:0" }, el("button", { class: "act", onclick: () => { current = s.id; tab = "fix"; render(); } }, "Open fix list →"))))));
 }
 
+// ---------- Computer audit ------------------------------------------------------------------
+async function hostAudit() {
+  const m = $("#main"), f = (id, lab, v = "", ph = "") => el("div", {}, el("label", {}, lab), el("input", { id, value: v, placeholder: ph, style: "width:100%" }));
+  const go = async (report) => { try { const r = await api("/host/audit", { method: "POST", body: JSON.stringify({ authorised_by: $("#hby").value || "self", statement: $("#hst").value || "Audit of own computer by its owner", check_updates: $("#hup").checked, malware_path: $("#hmp").value || null, report }) }); current = r.scan_id; tab = "fix"; render(); } catch (e) { alert(e.message); } };
+  m.replaceChildren(el("h2", {}, "Computer audit (Windows 10/11, Linux)"),
+    el("div", { class: "card" }, el("p", { class: "mu" }, "Read-only: AEGIS reads settings, open ports and live connections. It changes nothing and sends nothing anywhere. Run AEGIS as Administrator (Windows) or with sudo (Linux) for the full picture; anything skipped is listed as 'not assessed', never guessed."),
+      el("div", { class: "row" }, f("hby", "Owner / who consented", "self"), f("hst", "Consent reference (client machines)", "", "e.g. email 18 Dec 2026, ref PT-042")),
+      el("div", { class: "row" }, f("hmp", "Also scan this folder for malware (optional)", "", "C:\\inetpub\\wwwroot  or  /var/www"), el("div", {}, el("label", { style: "display:flex;gap:8px;align-items:center;margin-top:26px" }, el("input", { type: "checkbox", id: "hup" }), " Windows: check Windows Update for pending updates (needs internet)"))),
+      el("button", { class: "act", onclick: () => go(null) }, "Audit this computer now")),
+    el("div", { class: "card" }, el("h3", { style: "margin-top:0" }, "A client's computer"), el("p", { class: "mu" }, "Ask the client to run collect_windows.bat (Windows) or collect_linux.py (Linux) from the AEGIS 'collectors' folder, then send you the .json file. Load it here:"),
+      el("input", { type: "file", id: "hfile", accept: ".json" }), " ", el("button", { class: "ghost", onclick: async () => { const fl = $("#hfile").files[0]; if (!fl) return alert("Choose the .json file first"); try { await go(JSON.parse(await fl.text())); } catch (e) { alert("Could not read file: " + e.message); } } }, "Analyse imported report")));
+}
 // ---------- New assessment ------------------------------------------------------------------
 async function newScan() {
   const m = $("#main"); const f = (id, lab, v = "", t = "text", ph = "") => el("div", {}, el("label", {}, lab), el("input", { id, type: t, value: v, placeholder: ph, style: "width:100%" }));
@@ -32,10 +44,11 @@ async function newScan() {
     el("p", { class: "mu" }, "Only test systems you own or have written permission to test. The reference you enter is stored in the audit log and the scan stops when it expires."),
     el("div", { class: "row" }, f("url", "Website address", "", "text", "https://client.example"), f("by", "Authorised by (client name / contact)")),
     el("div", { class: "row" }, f("stmt", "Authorisation reference", "", "text", "e.g. email 18 Dec 2026, ref PT-042"), f("repo", "Source code folder on server (optional)")),
-    el("div", { class: "row" }, el("div", {}, el("label", {}, "How deep?"), el("select", { id: "prof" }, el("option", { value: "passive" }, "Passive – only looks at what the site publicly serves"), el("option", { value: "active_safe", selected: "" }, "Active-safe (recommended) – adds probes for exposed files, CORS, scanners"))),
+    el("div", { class: "row" }, el("div", {}, el("label", {}, "How deep?"), el("select", { id: "prof" }, el("option", { value: "passive" }, "Passive – only looks at what the site publicly serves"), el("option", { value: "active_safe", selected: "" }, "Active-safe (recommended) – adds probes for exposed files, CORS, scanners"), el("option", { value: "advanced" }, "Advanced – also tests rate limiting / login lockout (needs the approval box)"))),
       f("rps", "Max requests/second", "5", "number"), f("days", "Authorisation valid (days)", "7", "number"), f("excl", "Excluded paths (comma separated)", "", "text", "/admin/*")),
+    el("p", {}, el("label", { style: "display:flex;gap:8px;align-items:center" }, el("input", { type: "checkbox", id: "adv" }), " I approve Advanced testing (sends bursts of requests and a few failed logins with a made-up user; client must have agreed)")),
     el("p", {}, el("label", { style: "display:flex;gap:8px;align-items:center" }, el("input", { type: "checkbox", id: "off" }), " Offline (skip live CISA/EPSS lookups; uses cached snapshot)")),
-    el("button", { class: "act", onclick: async () => { try { const r = await api("/scans", { method: "POST", body: JSON.stringify({ url: $("#url").value, authorised_by: $("#by").value, statement: $("#stmt").value, profile: $("#prof").value, repo: $("#repo").value || null, max_rps: +$("#rps").value, days: +$("#days").value, exclude_paths: $("#excl").value.split(",").map(x => x.trim()).filter(Boolean), offline: $("#off").checked }) }); live(r.target_id); } catch (e) { alert(e.message); } } }, "Start assessment")));
+    el("button", { class: "act", onclick: async () => { try { const r = await api("/scans", { method: "POST", body: JSON.stringify({ url: $("#url").value, authorised_by: $("#by").value, statement: $("#stmt").value, profile: $("#prof").value, repo: $("#repo").value || null, max_rps: +$("#rps").value, days: +$("#days").value, exclude_paths: $("#excl").value.split(",").map(x => x.trim()).filter(Boolean), offline: $("#off").checked, advanced_approved: $("#adv").checked }) }); live(r.target_id); } catch (e) { alert(e.message); } } }, "Start assessment")));
 }
 async function live(tid) {
   const m = $("#main"), log = el("pre", {}); m.replaceChildren(el("h2", {}, "Scanning…"), el("p", { class: "mu" }, "You can leave this page; the scan continues on the server."), el("div", { class: "card" }, log));
@@ -57,6 +70,10 @@ async function fix() {
   m.append(el("div", { class: "card" }, el("div", { class: "row" },
     el("div", {}, el("b", {}, `${done} of ${live.length} issues resolved`), el("div", { class: "bar", style: "margin-top:6px" }, el("i", { style: `width:${pct}%` })), el("div", { class: "mu", style: "margin-top:6px" }, d.coverage.summary)),
     el("div", { style: "flex:0;white-space:nowrap" }, el("button", { class: "act", onclick: () => openReport(id, true) }, "Client report"), " ", el("button", { class: "ghost", onclick: () => openReport(id, false) }, "Technical report"), " ", el("button", { class: "ghost", onclick: () => download(`/api/scans/${id}/report.csv`, `aegis_${id}.csv`) }, "CSV")))));
+
+  const ports = (d.assets || []).filter(a => a.type === "open_port");
+  if (ports.length) m.append(el("div", { class: "card" }, el("h3", { style: "margin-top:0" }, `Open ports (${ports.filter(p => p.exposure === "network").length} reachable from the network)`),
+    el("table", {}, el("tr", {}, ...["Port", "Reachable from", "Looks like", "Program"].map(h => el("th", {}, h))), ...ports.sort((a, b) => (a.exposure === "network" ? 0 : 1) - (b.exposure === "network" ? 0 : 1)).map(p => el("tr", {}, el("td", {}, p.value), el("td", { class: p.exposure === "network" ? "bad" : "ok" }, p.exposure === "network" ? "network / internet" : "this computer only"), el("td", {}, p.service || "–"), el("td", {}, p.process || "–"))))));
 
   // fix-first card
   const top = d.plan.filter(g => g.ids.some(i => !["fixed", "accepted_risk"].includes(byId[i].fix_status))).slice(0, 3);

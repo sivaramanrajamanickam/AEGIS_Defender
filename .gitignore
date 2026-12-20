@@ -11,3 +11,4 @@ build/
 /aegis_*.csv
 /report.*
 .pytest_cache/
+.aegis_token

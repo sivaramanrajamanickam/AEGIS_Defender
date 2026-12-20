@@ -7,3 +7,14 @@
 * The Actions workflow and `install_tools.sh` pull `@latest` tools; pin versions for reproducible audits.
 * ZAP, Nuclei, Nmap, Subfinder, testssl, Trivy, Semgrep and Gitleaks adapters have parser tests on format samples; they were not run
   against the live binaries in the development sandbox (no network/tools there). First live run happens in the GitHub Actions job.
+
+
+## v0.2 additions - honest limits
+- Host audit is a point-in-time read of settings and connections. A connection list shows who is connected NOW; it cannot prove nobody was connected earlier or that data was not copied. Check firewall/router/server logs for history.
+- "Suspicious" connections and ports are heuristics (well-known backdoor/botnet ports, programs in user-writable folders). They are `needs_manual`: some legitimate apps match.
+- Windows end-of-support table is hand-maintained (`aegis/host/win_eol.json`, verified 2026-12-20). Windows 10 Extended Security Updates enrolment is not detectable.
+- Web/host malware detection is signature + heuristic. A clean result does not prove clean; use ClamAV and file-integrity comparison too. AEGIS skips its own signature file.
+- API exposure checks use a curated path list plus crawled endpoints; they cannot judge business intent and never test authorisation between users (BOLA) - that needs test accounts.
+- Rate-limit test sends one burst of 30 requests and 8 failed logins; a CDN may behave differently at higher volume.
+- Cloud: guessed bucket names are off unless you set `probe_cloud_names` (a guessed name may belong to someone else). No cloud-account configuration audit yet.
+- The Windows collector and .bat files are verified on GitHub's Windows runner (host-live workflow), not on every Windows edition/locale.
