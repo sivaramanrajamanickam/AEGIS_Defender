@@ -1,62 +1,134 @@
-// AEGIS dashboard. All data is inserted with textContent (no innerHTML of scan data) to avoid self-XSS from hostile targets.
+// AEGIS dashboard. Scan data is inserted with textContent only (never innerHTML): a hostile target cannot script the dashboard.
 const $ = (s, r = document) => r.querySelector(s);
 let TOKEN = sessionStorage.getItem("aegis_token") || "";
-const el = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) k === "class" ? e.className = v : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const c of kids.flat()) e.append(c instanceof Node ? c : document.createTextNode(c ?? "")); return e; };
+const store = { get: (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
+const el = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) k === "class" ? e.className = v : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : document.createTextNode(c)); return e; };
 async function api(p, o = {}) { const r = await fetch("/api" + p, { ...o, headers: { Authorization: "Bearer " + TOKEN, "Content-Type": "application/json" } }); if (r.status === 401) { login(); throw new Error("auth"); } if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); }
-const TABS = { overview: "Overview", new: "New assessment", vulns: "Vulnerability explorer", coverage: "Coverage", tools: "Tool status", history: "History & reports" };
-let tab = "overview", current = null, filters = { sev: "", q: "", ver: "" };
-function nav() { const n = $("#nav"); n.replaceChildren(...Object.entries(TABS).map(([k, v]) => el("button", { class: k === tab ? "on" : "", onclick: () => { tab = k; render(); } }, v))); }
-function login() { const m = $("#main"); m.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Access token"), el("p", { class: "mu" }, "Enter the AEGIS_TOKEN shown in the server console."), el("input", { id: "tk", type: "password", style: "width:360px" }), " ", el("button", { class: "act", onclick: () => { TOKEN = $("#tk").value; sessionStorage.setItem("aegis_token", TOKEN); render(); } }, "Sign in"))); }
 const sevb = s => el("span", { class: "sev " + s }, s);
-async function render() { nav(); if (!TOKEN) return login(); try { await ({ overview, new: newScan, vulns, coverage, tools, history }[tab])(); } catch (e) { if (e.message !== "auth") $("#main").replaceChildren(el("div", { class: "card bad" }, "Error: " + e.message)); } }
-async function overview() {
-  const sc = await api("/scans"); const m = $("#main"); m.replaceChildren(el("h2", {}, "Overview"));
-  if (!sc.length) return m.append(el("div", { class: "card" }, "No assessments yet. Start one under ‘New assessment’."));
-  m.append(el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Target", "Profile", "Status", "Findings", ""].map(h => el("th", {}, h))), ...sc.slice(0, 10).map(s => el("tr", {}, el("td", {}, s.url), el("td", {}, s.profile), el("td", { class: s.status === "done" ? "ok" : "partial" }, s.status), el("td", {}, ...Object.entries(s.counts).map(([k, v]) => [sevb(k), " " + v + " "])), el("td", {}, el("button", { class: "act", onclick: () => { current = s.id; tab = "vulns"; render(); } }, "Open")))))));
+const TABS = { scans: "Assessments", new: "New assessment", fix: "Fix list", coverage: "What was tested", intel: "New threats", tools: "Tools" };
+let tab = "scans", current = null, F = { sev: "", status: "open", q: "" };
+const STACKS = [["nginx", "Nginx"], ["apache", "Apache"], ["iis", "IIS"], ["node", "Node.js"], ["php", "PHP"], ["wordpress", "WordPress"], ["cloudflare", "Cloudflare"], ["dns", "DNS"], ["general", "Other / commands"]];
+const STATUS = { open: "To do", in_progress: "In progress", fixed: "Fixed", accepted_risk: "Accepted risk" };
+
+function nav() { $("#nav").replaceChildren(...Object.entries(TABS).map(([k, v]) => el("button", { class: k === tab ? "on" : "", onclick: () => { tab = k; render(); } }, v))); }
+function login() { $("#main").replaceChildren(el("div", { class: "card" }, el("h3", {}, "Sign in"), el("p", { class: "mu" }, "Enter the AEGIS_TOKEN shown in the server console."), el("input", { id: "tk", type: "password", style: "width:340px" }), " ", el("button", { class: "act", onclick: () => { TOKEN = $("#tk").value; sessionStorage.setItem("aegis_token", TOKEN); render(); } }, "Sign in"))); }
+async function render() { nav(); if (!TOKEN) return login(); try { await ({ scans, new: newScan, fix, coverage, intel, tools }[tab])(); } catch (e) { if (e.message !== "auth") $("#main").replaceChildren(el("div", { class: "card bad" }, "Error: " + e.message)); } }
+function copyBtn(text) { const b = el("button", { class: "ghost copy", onclick: async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(text); b.textContent = "Copied ✓"; } catch { b.textContent = "Select & copy manually"; } setTimeout(() => b.textContent = "Copy", 1800); } }, "Copy"); return b; }
+async function download(url, name) { const r = await fetch(url, { headers: { Authorization: "Bearer " + TOKEN } }); const b = URL.createObjectURL(await r.blob()); const a = el("a", { href: b, download: name }); document.body.append(a); a.click(); a.remove(); }
+async function openReport(id, client) { const r = await fetch(`/api/scans/${id}/report.html${client ? "?client=true" : ""}`, { headers: { Authorization: "Bearer " + TOKEN } }); const u = URL.createObjectURL(new Blob([await r.text()], { type: "text/html" })); window.open(u, "_blank"); }
+
+// ---------- Assessments -------------------------------------------------------------------
+async function scans() {
+  const sc = await api("/scans"); const m = $("#main"); m.replaceChildren(el("h2", {}, "Assessments"));
+  if (!sc.length) return m.append(el("div", { class: "card start" }, el("h3", {}, "Start here"), el("p", {}, "No assessments yet. Click ‘New assessment’, enter the client's site and your authorisation reference, and AEGIS will check the common weaknesses and tell you exactly how to fix each one.")));
+  m.append(...sc.map(s => el("div", { class: "card" }, el("div", { class: "row" }, el("div", {}, el("b", {}, s.url), el("div", { class: "mu" }, `${s.profile} · ${new Date(s.started * 1000).toLocaleString()} · ${s.status}`)),
+    el("div", {}, ...Object.entries(s.counts).map(([k, v]) => [sevb(k), ` ${v}  `])), el("div", { style: "flex:0" }, el("button", { class: "act", onclick: () => { current = s.id; tab = "fix"; render(); } }, "Open fix list →"))))));
 }
+
+// ---------- New assessment ------------------------------------------------------------------
 async function newScan() {
-  const m = $("#main"); const f = (id, lab, v = "", t = "text") => el("div", {}, el("label", {}, lab), el("input", { id, type: t, value: v, style: "width:100%" }));
+  const m = $("#main"); const f = (id, lab, v = "", t = "text", ph = "") => el("div", {}, el("label", {}, lab), el("input", { id, type: t, value: v, placeholder: ph, style: "width:100%" }));
   m.replaceChildren(el("h2", {}, "New assessment"), el("div", { class: "card" },
-    el("p", { class: "mu" }, "Scans run only against targets you are authorised to test. Authorisation is recorded in the audit log and expires."),
-    el("div", { class: "row" }, f("url", "Target URL (https://…)"), f("by", "Authorised by (client / contact)")),
-    el("div", { class: "row" }, f("stmt", "Authorisation reference (e.g. email/contract ref + date)"), f("repo", "Source code path (optional, on server)")),
-    el("div", { class: "row" }, el("div", {}, el("label", {}, "Profile"), el("select", { id: "prof" }, el("option", { value: "passive" }, "A – Passive (headers, TLS, DNS, JS)"), el("option", { value: "active_safe", selected: "" }, "B – Active safe (+exposed files, CORS, nuclei, nmap, ZAP baseline)"))),
-      f("rps", "Max requests/second", "5", "number"), f("days", "Authorisation valid (days)", "7", "number"), f("excl", "Excluded paths (comma separated, e.g. /admin/*)")),
-    el("p", {}, el("label", {}, el("input", { type: "checkbox", id: "off" }), " Offline (skip CISA KEV / EPSS lookups)")),
+    el("p", { class: "mu" }, "Only test systems you own or have written permission to test. The reference you enter is stored in the audit log and the scan stops when it expires."),
+    el("div", { class: "row" }, f("url", "Website address", "", "text", "https://client.example"), f("by", "Authorised by (client name / contact)")),
+    el("div", { class: "row" }, f("stmt", "Authorisation reference", "", "text", "e.g. email 18 Dec 2026, ref PT-042"), f("repo", "Source code folder on server (optional)")),
+    el("div", { class: "row" }, el("div", {}, el("label", {}, "How deep?"), el("select", { id: "prof" }, el("option", { value: "passive" }, "Passive – only looks at what the site publicly serves"), el("option", { value: "active_safe", selected: "" }, "Active-safe (recommended) – adds probes for exposed files, CORS, scanners"))),
+      f("rps", "Max requests/second", "5", "number"), f("days", "Authorisation valid (days)", "7", "number"), f("excl", "Excluded paths (comma separated)", "", "text", "/admin/*")),
+    el("p", {}, el("label", { style: "display:flex;gap:8px;align-items:center" }, el("input", { type: "checkbox", id: "off" }), " Offline (skip live CISA/EPSS lookups; uses cached snapshot)")),
     el("button", { class: "act", onclick: async () => { try { const r = await api("/scans", { method: "POST", body: JSON.stringify({ url: $("#url").value, authorised_by: $("#by").value, statement: $("#stmt").value, profile: $("#prof").value, repo: $("#repo").value || null, max_rps: +$("#rps").value, days: +$("#days").value, exclude_paths: $("#excl").value.split(",").map(x => x.trim()).filter(Boolean), offline: $("#off").checked }) }); live(r.target_id); } catch (e) { alert(e.message); } } }, "Start assessment")));
 }
 async function live(tid) {
-  const m = $("#main"); const log = el("pre", {}); m.replaceChildren(el("h2", {}, "Live scan progress"), el("div", { class: "card" }, log));
-  const t = setInterval(async () => { const p = await api("/progress/" + tid); log.textContent = p.events.map(e => `[${e.tool}] ${e.msg}`).join("\n"); if (p.status === "done" || p.status === "failed") { clearInterval(t); current = p.scan_id; tab = "vulns"; render(); } }, 2000);
+  const m = $("#main"), log = el("pre", {}); m.replaceChildren(el("h2", {}, "Scanning…"), el("p", { class: "mu" }, "You can leave this page; the scan continues on the server."), el("div", { class: "card" }, log));
+  const t = setInterval(async () => { try { const p = await api("/progress/" + tid); log.textContent = p.events.map(e => `[${e.tool}] ${e.msg}`).join("\n") || "starting…"; if (p.status === "done" || p.status === "failed") { clearInterval(t); current = p.scan_id; tab = "fix"; render(); } } catch { clearInterval(t); } }, 2000);
 }
-async function pickScan() { if (current) return current; const s = await api("/scans"); current = s[0]?.id; return current; }
-async function vulns() {
-  const id = await pickScan(); const m = $("#main"); if (!id) return m.replaceChildren(el("div", { class: "card" }, "No scans."));
-  const d = await api("/scans/" + id); m.replaceChildren(el("h2", {}, "Vulnerability explorer – " + d.target));
-  m.append(el("div", { class: "tiles" }, ...Object.entries(d.sev).map(([k, v]) => el("div", { class: "tile " + k }, el("b", {}, v), k))));
-  if (d.attack_paths.length) m.append(el("div", { class: "card" }, el("h3", {}, "Attack paths"), ...d.attack_paths.map(p => el("div", {}, sevb(p.severity), " ", el("b", {}, p.name), el("div", { class: "mu" }, p.narrative)))));
-  const ctl = el("div", { class: "card row" },
-    el("div", {}, el("label", {}, "Severity"), el("select", { onchange: e => { filters.sev = e.target.value; draw(); } }, ...["", "critical", "high", "medium", "low", "info"].map(s => el("option", { value: s }, s || "all")))),
-    el("div", {}, el("label", {}, "Verification"), el("select", { onchange: e => { filters.ver = e.target.value; draw(); } }, ...["", "confirmed", "likely", "needs_manual", "informational", "false_positive"].map(s => el("option", { value: s }, s || "all")))),
-    el("div", {}, el("label", {}, "Search (title/asset/url/tool)"), el("input", { oninput: e => { filters.q = e.target.value.toLowerCase(); draw(); } })));
-  const box = el("div", { class: "card" }); m.append(ctl, box);
+async function pick() { if (current) return current; const s = await api("/scans"); current = s[0]?.id; return current; }
+
+// ---------- Fix list (main screen) --------------------------------------------------------
+async function fix() {
+  const id = await pick(), m = $("#main"); if (!id) return m.replaceChildren(el("div", { class: "card" }, "No assessments yet."));
+  const d = await api("/scans/" + id), stack = store.get("aegis_stack", "nginx");
+  const byId = Object.fromEntries(d.findings.map(f => [f.id, f]));
+  const live = d.findings.filter(f => f.verification !== "false_positive");
+  const done = live.filter(f => ["fixed", "accepted_risk"].includes(f.fix_status)).length;
+  m.replaceChildren(el("h2", {}, d.target));
+
+  // summary + actions
+  const pct = live.length ? Math.round(done / live.length * 100) : 100;
+  m.append(el("div", { class: "card" }, el("div", { class: "row" },
+    el("div", {}, el("b", {}, `${done} of ${live.length} issues resolved`), el("div", { class: "bar", style: "margin-top:6px" }, el("i", { style: `width:${pct}%` })), el("div", { class: "mu", style: "margin-top:6px" }, d.coverage.summary)),
+    el("div", { style: "flex:0;white-space:nowrap" }, el("button", { class: "act", onclick: () => openReport(id, true) }, "Client report"), " ", el("button", { class: "ghost", onclick: () => openReport(id, false) }, "Technical report"), " ", el("button", { class: "ghost", onclick: () => download(`/api/scans/${id}/report.csv`, `aegis_${id}.csv`) }, "CSV")))));
+
+  // fix-first card
+  const top = d.plan.filter(g => g.ids.some(i => !["fixed", "accepted_risk"].includes(byId[i].fix_status))).slice(0, 3);
+  if (top.length) m.append(el("div", { class: "card start" }, el("h3", { style: "margin-top:0" }, "Fix these first"), el("ol", {}, ...top.map(g => el("li", {}, sevb(g.max_sev), " ", el("b", {}, g.root_cause), ` – ${g.count} item(s)${g.fix ? ". " + g.fix : ""}`)))));
+  if (d.attack_paths.length) m.append(el("div", { class: "card" }, el("h3", { style: "margin-top:0" }, "How weaknesses combine"), ...d.attack_paths.map(p => el("div", { style: "margin:6px 0" }, sevb(p.severity), " ", el("b", {}, p.name), el("div", { class: "mu" }, p.narrative)))));
+
+  // controls
+  const stackSel = el("select", { onchange: e => { store.set("aegis_stack", e.target.value); fix(); } }, ...STACKS.map(([v, l]) => el("option", { value: v, ...(v === stack ? { selected: "" } : {}) }, l)));
+  const chips = (key, vals, labels) => el("div", { class: "chips" }, ...vals.map(v => el("button", { class: "ghost" + (F[key] === v ? " on" : ""), onclick: () => { F[key] = v; draw(); chipsRefresh(); } }, labels[v] || v || "All")));
+  const tiles = el("div", { class: "tiles" }, ...["critical", "high", "medium", "low", "info"].map(s => el("div", { class: `tile ${s}${F.sev === s ? " sel" : ""}`, onclick: () => { F.sev = F.sev === s ? "" : s; fix(); } }, el("b", {}, d.sev[s]), s)));
+  m.append(tiles, el("div", { class: "card row" }, el("div", {}, el("label", {}, "Show"), chips("status", ["", "open", "in_progress", "fixed", "accepted_risk"], { "": "All", ...STATUS })),
+    el("div", { style: "flex:0;min-width:200px" }, el("label", {}, "Client's server / platform (for snippets)"), stackSel), el("div", { style: "flex:0;min-width:200px" }, el("label", {}, "Search"), el("input", { oninput: e => { F.q = e.target.value.toLowerCase(); draw(); } }))));
+  const chipsRefresh = () => fix();
+  const box = el("div", {}); m.append(box);
+
   function draw() {
-    const rows = d.findings.filter(f => (!filters.sev || f.severity === filters.sev) && (!filters.ver || f.verification === filters.ver) && (!filters.q || (f.title + f.asset + f.url + f.sources.join()).toLowerCase().includes(filters.q)));
-    box.replaceChildren(el("div", { class: "mu" }, rows.length + " findings"), ...rows.map(f => el("details", {}, el("summary", {}, sevb(f.severity), " " + f.title + " ", el("span", { class: "mu" }, `priority ${f.priority} · ${f.verification} · ${f.sources.join(", ")}`)),
-      el("p", {}, el("b", {}, "Where: "), f.url || f.asset), f.impact ? el("p", {}, el("b", {}, "Impact: "), f.impact) : "", f.evidence ? el("pre", {}, f.evidence) : "", f.remediation ? el("p", {}, el("b", {}, "Fix: "), f.remediation) : "", f.cve.length ? el("p", {}, "CVE: " + f.cve.join(", ")) : "", f.cwe.length ? el("p", {}, "CWE: " + f.cwe.join(", ")) : "")));
-  } draw();
+    box.replaceChildren();
+    for (const g of d.plan) {
+      const items = g.ids.map(i => byId[i]).filter(f => f && f.verification !== "false_positive" && (!F.sev || f.severity === F.sev) && (!F.status || f.fix_status === F.status) && (!F.q || (f.title + f.url + f.asset + f.sources.join()).toLowerCase().includes(F.q)));
+      if (!items.length) continue;
+      const grp = el("div", {}, el("div", { class: "grp" }, el("b", {}, g.root_cause), " ", sevb(g.max_sev), el("span", { class: "mu" }, `  ${items.length} item(s)`)));
+      if (g.bundle) { const snip = g.bundle.snippets[stack] || g.bundle.snippets.nginx; grp.append(el("details", { class: "card" }, el("summary", {}, `⚡ Fix them all at once: ${g.bundle.title}`), el("p", { class: "mu" }, g.bundle.note), el("div", { class: "sec" }, el("b", {}, STACKS.find(s => s[0] === stack)?.[1] || stack), copyBtn(snip), el("pre", {}, snip)))); }
+      for (const f of items) grp.append(findingCard(f, id, stack));
+      box.append(grp);
+    }
+    if (!box.children.length) box.append(el("div", { class: "card" }, "Nothing matches these filters. ", el("span", { class: "mu" }, "Absence of findings does not prove an area is secure: see ‘What was tested’.")));
+  }
+  draw();
 }
+
+function findingCard(f, sid, stack) {
+  const g = f.guide, open = { v: false };
+  const status = el("select", { onclick: e => e.stopPropagation(), onchange: async e => { e.stopPropagation(); await api(`/scans/${sid}/remediation/${f.id}`, { method: "PUT", body: JSON.stringify({ status: e.target.value, note: f.fix_note || "" }) }); f.fix_status = e.target.value; card.classList.toggle("done", ["fixed", "accepted_risk"].includes(f.fix_status)); } },
+    ...Object.entries(STATUS).map(([v, l]) => el("option", { value: v, ...(v === f.fix_status ? { selected: "" } : {}) }, l)));
+  const body = el("div", { class: "bd", style: "display:none" });
+  const card = el("div", { class: "f" + (["fixed", "accepted_risk"].includes(f.fix_status) ? " done" : "") },
+    el("div", { class: "hd", onclick: () => { open.v = !open.v; body.style.display = open.v ? "block" : "none"; if (open.v && !body.children.length) fill(); } }, sevb(f.severity), el("span", { class: "t" }, f.title), el("span", { class: "mu" }, f.verification.replace("_", " ")), status), body);
+  function sec(title, ...c) { return el("div", { class: "sec" }, el("b", {}, title), ...c); }
+  function fill() {
+    body.append(sec("What this means", el("div", {}, g.what)), sec("Why it matters to the client", el("div", {}, g.why)),
+      el("div", { class: "sec mu" }, `${f.deadline}  ·  Who: ${g.who}  ·  Effort: ${g.effort}`), sec("Where", el("div", {}, f.url || f.asset)));
+    if (g.steps.length) body.append(sec("How to fix it", el("ol", {}, ...g.steps.map(s => el("li", {}, s)))));
+    const keys = Object.keys(g.snippets);
+    if (keys.length) { const pick = keys.includes(stack) ? stack : keys[0]; const holder = el("div", {}); const show = k => { holder.replaceChildren(el("div", { class: "chips" }, ...keys.map(x => el("button", { class: "ghost" + (x === k ? " on" : ""), onclick: () => show(x) }, (STACKS.find(s => s[0] === x) || [x, x])[1]))), copyBtn(g.snippets[k]), el("pre", {}, g.snippets[k])); }; show(pick); body.append(sec("Copy-paste fix", holder)); }
+    if (g.verify.length) body.append(sec("How to confirm it is fixed", el("ul", {}, ...g.verify.map(v => el("li", {}, v)))));
+    body.append(sec("Evidence (technical)", el("div", { class: "mu" }, `Found by ${f.sources.join(", ")} · confidence ${f.confidence}${f.cwe.length ? " · " + f.cwe.join(", ") : ""}${f.cve.length ? " · " + f.cve.join(", ") : ""}${f.kev ? " · ACTIVELY EXPLOITED (CISA KEV)" : ""}`), f.evidence ? el("pre", {}, f.evidence) : ""));
+    const note = el("textarea", { rows: "2", placeholder: "Notes for yourself or the client (e.g. 'fixed in nginx.conf 20 Dec, awaiting retest')" }); note.value = f.fix_note || "";
+    body.append(sec("Notes", note, el("button", { class: "ghost", onclick: async () => { await api(`/scans/${sid}/remediation/${f.id}`, { method: "PUT", body: JSON.stringify({ status: f.fix_status, note: note.value }) }); f.fix_note = note.value; } }, "Save note")));
+  }
+  return card;
+}
+
+// ---------- Coverage ----------------------------------------------------------------------
 async function coverage() {
-  const id = await pickScan(); const m = $("#main"); if (!id) return; const d = await api("/scans/" + id);
-  m.replaceChildren(el("h2", {}, "Coverage – what was and was NOT tested"), el("div", { class: "card" }, d.coverage.summary),
-    el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Capability", "Status", "Covered by", "Needs / note"].map(h => el("th", {}, h))), ...d.coverage.rows.map(r => el("tr", {}, el("td", {}, r.name), el("td", { class: r.status }, r.status.replace("_", " ")), el("td", {}, r.covered_by.join(", ") || "–"), el("td", {}, r.needs + " " + r.note + (r.detail && r.detail !== "ok" ? " [" + r.detail + "]" : "")))))));
+  const id = await pick(), m = $("#main"); if (!id) return; const d = await api("/scans/" + id);
+  m.replaceChildren(el("h2", {}, "What was tested (and what was not)"), el("div", { class: "card" }, d.coverage.summary), el("div", { class: "card legend" }, el("span", { class: "tested" }, "tested = checks ran"), el("span", { class: "partial" }, "partial = extra tools were missing"), el("span", { class: "not_run" }, "not run = could not execute"), el("span", { class: "not_assessed" }, "not assessed = needs manual testing or access AEGIS does not have yet")),
+    el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Area", "Status", "Covered by", "What would be needed / limitation"].map(h => el("th", {}, h))), ...d.coverage.rows.map(r => el("tr", {}, el("td", {}, r.name), el("td", { class: r.status }, r.status.replace("_", " ")), el("td", {}, r.covered_by.join(", ") || "–"), el("td", {}, `${r.needs} ${r.note}${r.detail && r.detail !== "ok" ? " [" + r.detail + "]" : ""}`))))),
+    el("h3", {}, "Tool runs"), el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Tool", "Result", "Findings", "Detail"].map(h => el("th", {}, h))), ...d.tools.map(t => el("tr", {}, el("td", {}, t.tool), el("td", { class: t.status }, t.status), el("td", {}, t.findings), el("td", {}, t.detail))))));
 }
+
+// ---------- New threats (live intel) -------------------------------------------------------
+async function intel() {
+  const m = $("#main"); m.replaceChildren(el("h2", {}, "Newly exploited vulnerabilities"), el("p", { class: "mu" }, "From CISA's Known Exploited Vulnerabilities catalogue: weaknesses attackers are using right now. AEGIS compares these against the technology it detects on each client site."));
+  const out = el("div", { class: "card" }, "Loading…"); m.append(el("button", { class: "act", onclick: async e => { e.target.textContent = "Updating…"; try { const r = await api("/intel/update", { method: "POST" }); alert(r.map(x => `${x.source}: ${x.status} – ${x.detail}`).join("\n")); } catch (x) { alert(x.message); } intel(); } }, "Update all knowledge sources now"), out);
+  const d = await api("/intel?days=30");
+  out.replaceChildren(el("div", { class: "mu" }, `Source: ${d.source} · ${d.total} entries total · showing last 30 days`), el("table", {}, el("tr", {}, ...["Added", "CVE", "Product", "What"].map(h => el("th", {}, h))), ...d.recent.map(k => el("tr", {}, el("td", {}, k.dateAdded), el("td", {}, k.cveID), el("td", {}, `${k.vendorProject} ${k.product}`), el("td", {}, k.vulnerabilityName)))));
+}
+
+// ---------- Tools ---------------------------------------------------------------------------
 async function tools() {
-  const t = await api("/tools"); const m = $("#main");
-  m.replaceChildren(el("h2", {}, "Tool management"), el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Tool", "State", "Licence", "Cost", "Integrated", "Notes"].map(h => el("th", {}, h))), ...t.map(x => el("tr", {}, el("td", {}, x.name), el("td", { class: x.operational ? "ok" : x.installed ? "bad" : "partial" }, x.operational ? "operational (" + x.mode + ")" : x.installed ? "installed but failing" : "not installed"), el("td", {}, x.licence), el("td", { class: x.free ? "ok" : "partial" }, x.cost), el("td", {}, x.adapter ? "yes" : "no"), el("td", {}, (x.alternative ? "use " + x.alternative + ". " : "") + x.notes))))));
-}
-async function history() {
-  const s = await api("/scans"); const m = $("#main");
-  m.replaceChildren(el("h2", {}, "History & reports"), el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Scan", "Target", "Status", "Reports"].map(h => el("th", {}, h))), ...s.map(x => el("tr", {}, el("td", {}, x.id), el("td", {}, x.url), el("td", {}, x.status), el("td", {}, ...["html", "json", "csv"].map(f => el("button", { class: "act", style: "margin-right:6px", onclick: async () => { const r = await fetch(`/api/scans/${x.id}/report.${f}`, { headers: { Authorization: "Bearer " + TOKEN } }); const b = URL.createObjectURL(await r.blob()); const a = el("a", { href: b, download: `aegis_${x.id}.${f}` }); document.body.append(a); a.click(); a.remove(); } }, f.toUpperCase()))))))));
+  const t = await api("/tools"), m = $("#main");
+  m.replaceChildren(el("h2", {}, "Tools"), el("p", { class: "mu" }, "Operational = the tool really executed. ‘Cost’ shows when a product is not fully free and which free alternative AEGIS uses instead."),
+    el("div", { class: "card" }, el("table", {}, el("tr", {}, ...["Tool", "State", "Licence", "Cost", "Integrated", "Notes"].map(h => el("th", {}, h))), ...t.map(x => el("tr", {}, el("td", {}, x.name), el("td", { class: x.operational ? "ok" : x.installed ? "bad" : "partial" }, x.operational ? "operational (" + x.mode + ")" : x.installed ? "installed but failing" : "not installed"), el("td", {}, x.licence), el("td", { class: x.free ? "ok" : "partial" }, x.cost), el("td", {}, x.adapter ? "yes" : "not yet"), el("td", {}, (x.alternative ? "Use " + x.alternative + ". " : "") + x.notes))))));
 }
 render();

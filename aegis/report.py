@@ -10,20 +10,25 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import correlation, risk
+from . import correlation, remediation, risk
 from .models import SEVERITY_ORDER
 
 ENV = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=select_autoescape(["html"]))
 
 
-def build_context(store, scan_id: str, previous_scan_id: str | None = None) -> dict:
+def build_context(store, scan_id: str, previous_scan_id: str | None = None, client: bool = False) -> dict:
     sc = store.get_scan(scan_id)
     tgt = store.get_target(sc.target_id)
     findings = store.findings(scan_id)
     summ = json.loads(sc.summary_json or "{}")
     prio = summ.get("priority", {})
+    rem = store.remediation(sc.target_id)
     for f in findings:
         f["priority"] = prio.get(f["id"], 0)
+        f["guide"] = remediation.guide_for(f)
+        f["fix_status"] = rem.get(f["id"], {}).get("status", "open")
+        f["fix_note"] = rem.get(f["id"], {}).get("note", "")
+        f["deadline"] = remediation.CLIENT_NOTES.get(f["severity"], "")
     findings.sort(key=lambda f: -f["priority"])
     live = [f for f in findings if f["verification"] != "false_positive"]
     sev = Counter(f["severity"] for f in live)
@@ -31,7 +36,8 @@ def build_context(store, scan_id: str, previous_scan_id: str | None = None) -> d
     for f in live:
         groups[f["root_cause"] or "Other"].append(f)
     plan = sorted(({"root_cause": k, "count": len(v), "top": max(x["priority"] for x in v), "max_sev": max((x["severity"] for x in v), key=lambda s: SEVERITY_ORDER[s]),
-                    "fix": next((x["remediation"] for x in v if x["remediation"]), ""), "findings": v} for k, v in groups.items()),
+                    "fix": next((x["remediation"] for x in v if x["remediation"]), ""), "findings": v,
+                    "bundle": remediation.bundle_for(k, v)} for k, v in groups.items()),
                   key=lambda g: -g["top"])
     cov = json.loads(sc.coverage_json or "{}")
     diff = None
@@ -44,12 +50,13 @@ def build_context(store, scan_id: str, previous_scan_id: str | None = None) -> d
         "verification": Counter(f["verification"] for f in findings), "diff": diff,
         "methodology": risk.METHODOLOGY, "assets": summ.get("assets", []),
         "fp": [f for f in findings if f["verification"] == "false_positive"],
-        "raw_vs_unique": (summ.get("raw_findings", 0), len(findings)),
+        "raw_vs_unique": (summ.get("raw_findings", 0), len(findings)), "client": client,
+        "fixed": sum(1 for f in live if f["fix_status"] == "fixed"),
     }
 
 
-def html_report(store, scan_id, previous_scan_id=None) -> str:
-    return ENV.get_template("report.html").render(**build_context(store, scan_id, previous_scan_id))
+def html_report(store, scan_id, previous_scan_id=None, client: bool = False) -> str:
+    return ENV.get_template("report.html").render(**build_context(store, scan_id, previous_scan_id, client))
 
 
 def json_report(store, scan_id) -> str:

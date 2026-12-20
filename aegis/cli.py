@@ -63,6 +63,18 @@ def cmd_resume(a):
     sid = asyncio.run(resume_scan(Store(), a.scan_id)); print("resumed ->", sid); return 0
 
 
+def cmd_update(a):
+    from pathlib import Path
+    from . import intel
+    res = asyncio.run(intel.update_all(Path(a.write_snapshot) if a.write_snapshot else None))
+    for r in res:
+        print(f"{r['source']:32}{r['status']:9}{r['detail']}")
+    if a.markdown:
+        kev, _ = asyncio.run(intel.load_kev())
+        open(a.markdown, "w").write(intel.recent_kev_markdown(kev))
+    return 0 if all(r["status"] != "failed" for r in res) else 1
+
+
 def cmd_serve(a):
     import uvicorn
     uvicorn.run("aegis.api:app", host=a.host, port=a.port)
@@ -88,6 +100,9 @@ def main(argv=None):
     r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")
     r.add_argument("--previous", help="Earlier scan id to compare against"); r.add_argument("--out"); r.set_defaults(f=cmd_report)
     rs = sp.add_parser("resume"); rs.add_argument("scan_id"); rs.set_defaults(f=cmd_resume)
+    u = sp.add_parser("update", help="Refresh threat intel + scanner rule/template databases")
+    u.add_argument("--write-snapshot", help="Write KEV snapshot JSON here (used by the scheduled workflow)"); u.add_argument("--markdown", help="Write 'newly exploited' digest here")
+    u.set_defaults(f=cmd_update)
     sv = sp.add_parser("serve", help="Dashboard + API"); sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--port", type=int, default=8080); sv.set_defaults(f=cmd_serve)
     a = p.parse_args(argv)
     return a.f(a)

@@ -6,6 +6,24 @@ what it did **and did not** test, so you can skip the boring basics and spend yo
 
 > Never says a site is "secure". It lists findings, evidence, verification status and coverage gaps.
 
+## What you get per finding
+
+Every finding comes with: what it means in plain words, why it matters to the client, who should fix it and how long it takes,
+numbered fix steps, **copy-paste snippets for the client's stack** (Nginx, Apache, IIS, Node, PHP, WordPress, Cloudflare, DNS),
+and how to confirm the fix. Status tracking (To do / In progress / Fixed / Accepted risk) survives re-scans, and a one-click
+**Client report** (plain language, no tool logs) is ready to send.
+
+![Fix list](docs/ui_fix_list.png)
+
+## Stays current with new attacks
+
+* `aegis update` (and the daily `intel-update.yml` workflow) pulls CISA's Known Exploited Vulnerabilities catalogue, keeps an offline snapshot,
+  and refreshes Nuclei community templates and the Trivy DB. Semgrep rules are fetched live on every scan.
+* Every scan matches the technology it detects (Apache, nginx, PHP, WordPress, jQuery...) against recently exploited vulnerabilities and flags them
+  as *needs manual verification* (version is usually unknown), plus EPSS probability for CVEs.
+* Limit: AEGIS learns from vetted public feeds (KEV, EPSS, Nuclei/Semgrep community rules). It does **not** auto-ingest unvetted internet content.
+  Built-in checks (`aegis/modules/web.py`, `aegis/remediation.py`) are updated by code changes; see docs/ROADMAP.md.
+
 ## What works today (v0.1)
 
 | Area | Status |
@@ -29,7 +47,7 @@ headless-browser DOM analysis. See `docs/ROADMAP.md`.
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest -q                      # 40 tests
+python -m pytest -q                      # 50 tests
 aegis tools                              # which tools are installed AND really run; cost/licence/alternative for each
 ./scripts/install_tools.sh               # optional: install nuclei, nmap, subfinder, httpx, gitleaks, trivy, semgrep, testssl
 
@@ -61,7 +79,7 @@ aegis/            scope.py db.py models.py registry.py pipeline.py correlation.p
 aegis/adapters/   one adapter per external tool (command, parse, timeout, raw output retained)
 aegis/modules/    original AEGIS checks (web.py)
 aegis/registry/   tools.yaml: licence, cost, alternative, repo for 54 tools
-tests/            40 tests; fixtures are format samples only, never used at runtime
+tests/            50 tests; fixtures are format samples only, never used at runtime
 docs/             ARCHITECTURE, CAPABILITY_MATRIX (generated), GAP_ANALYSIS, COSTS, LIMITATIONS, ROADMAP
 ```
 

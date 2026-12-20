@@ -123,6 +123,21 @@ def _counts(sid):
     return c
 
 
+@app.get("/api/intel", dependencies=[Depends(auth)])
+async def intel_recent(days: int = 30):
+    from . import intel
+    kev, src = await intel.load_kev()
+    cutoff = (__import__("datetime").date.today() - __import__("datetime").timedelta(days=min(days, 365))).isoformat()
+    rows = sorted((k for k in kev if k.get("dateAdded", "") >= cutoff), key=lambda k: k["dateAdded"], reverse=True)[:100]
+    return {"source": src, "total": len(kev), "recent": rows}
+
+
+@app.post("/api/intel/update", dependencies=[Depends(auth)])
+async def intel_update():
+    from . import intel
+    return await intel.update_all()
+
+
 @app.get("/api/progress/{target_id}", dependencies=[Depends(auth)])
 def progress(target_id: str):
     ev = PROGRESS.get(target_id, [])
@@ -140,13 +155,31 @@ def scan(sid: str):
     return {"id": sid, "status": s.status, "profile": s.profile, "target": ctx["target"].url, "findings": ctx["findings"],
             "coverage": ctx["coverage"], "attack_paths": sm.get("attack_paths", []), "assets": sm.get("assets", []),
             "tools": [{"tool": t.tool, "status": t.status, "detail": t.detail, "findings": t.findings} for t in ctx["tools"]],
-            "plan": [{k: v for k, v in g.items() if k != "findings"} for g in ctx["plan"]], "sev": ctx["sev"]}
+            "plan": [{**{k: v for k, v in g.items() if k != "findings"}, "ids": [x["id"] for x in g["findings"]]} for g in ctx["plan"]], "sev": ctx["sev"],
+            "fixed": ctx["fixed"], "total": len(ctx["live"])}
+
+
+class RemReq(BaseModel):
+    status: str
+    note: str = ""
+
+
+@app.put("/api/scans/{sid}/remediation/{fid}", dependencies=[Depends(auth)])
+def set_rem(sid: str, fid: str, body: RemReq):
+    sc = store.get_scan(sid)
+    if not sc:
+        raise HTTPException(404)
+    try:
+        store.set_remediation(sc.target_id, fid, body.status, body.note)
+    except ValueError:
+        raise HTTPException(400, "status must be open, in_progress, fixed or accepted_risk")
+    return {"ok": True}
 
 
 @app.get("/api/scans/{sid}/report.{fmt}", dependencies=[Depends(auth)])
-def rep(sid: str, fmt: str, previous: str | None = None):
+def rep(sid: str, fmt: str, previous: str | None = None, client: bool = False):
     if fmt == "html":
-        return HTMLResponse(report.html_report(store, sid, previous))
+        return HTMLResponse(report.html_report(store, sid, previous, client))
     if fmt == "json":
         return PlainTextResponse(report.json_report(store, sid), media_type="application/json")
     if fmt == "csv":

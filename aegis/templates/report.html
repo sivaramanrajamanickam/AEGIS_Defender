@@ -11,12 +11,13 @@ h1{margin:0 0 4px}h2{margin-top:36px;border-bottom:2px solid #d8dee8;padding-bot
 .tile b{font-size:26px;display:block}
 table{border-collapse:collapse;width:100%;background:#fff}td,th{border:1px solid #d8dee8;padding:5px 8px;text-align:left;vertical-align:top}th{background:#eef2f7}
 pre{background:#10151c;color:#d6e2f0;padding:8px;border-radius:6px;white-space:pre-wrap;word-break:break-all;font-size:12px}
-.warn{background:#fff7e0;border:1px solid #f0d58a;border-radius:8px;padding:10px 14px}
+.mu{color:#667}.warn{background:#fff7e0;border:1px solid #f0d58a;border-radius:8px;padding:10px 14px}
 .tested{color:#0a7a3b}.partial{color:#b36b00}.not_run,.not_assessed{color:#b3261e}
 details>summary{cursor:pointer;font-weight:600}
 @media print{body{background:#fff}details{display:block}details>*{display:block}}
 </style></head><body><main>
 <h1>AEGIS Security Assessment</h1>
+{% if client %}<div class="warn">Client summary. Technical evidence and tool logs are omitted; ask for the full technical report if needed.</div>{% endif %}
 <div>Target: <b>{{ target.url }}</b> &middot; Profile: <b>{{ scan.profile }}</b> &middot; Generated {{ generated }} &middot; Scan <code>{{ scan.id }}</code></div>
 
 <h2>1. Executive summary</h2>
@@ -32,14 +33,21 @@ details>summary{cursor:pointer;font-weight:600}
 
 <h2>3. Remediation plan (grouped by root cause, highest priority first)</h2>
 {% for g in plan %}<div class="card"><b>{{ g.root_cause }}</b> <span class="sev {{ g.max_sev }}">{{ g.max_sev }}</span> <span class="tag">{{ g.count }} finding(s)</span><br>
-{% if g.fix %}<i>Typical fix:</i> {{ g.fix }}{% endif %}</div>{% endfor %}
+{% if g.fix %}<i>Typical fix:</i> {{ g.fix }}{% endif %}
+{% if g.bundle %}<details><summary>{{ g.bundle.title }} (copy-paste)</summary><p>{{ g.bundle.note }}</p>{% for k,v in g.bundle.snippets.items() %}<b>{{ k }}</b><pre>{{ v }}</pre>{% endfor %}</details>{% endif %}</div>{% endfor %}
 
-<h2>4. Vulnerability register</h2>
-{% for f in live %}<details class="card"><summary><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }} <span class="tag">priority {{ f.priority }}</span> <span class="tag">{{ f.verification }}</span> <span class="tag">confidence {{ f.confidence }}</span></summary>
-<p><b>Location:</b> {{ f.url or f.asset }}<br><b>Detected by:</b> {{ f.sources|join(', ') }}{% if f.cwe %}<br><b>CWE:</b> {{ f.cwe|join(', ') }}{% endif %}{% if f.cve %}<br><b>CVE:</b> {{ f.cve|join(', ') }}{% endif %}{% if f.cvss %}<br><b>CVSS:</b> {{ f.cvss }}{% endif %}{% if f.epss %}<br><b>EPSS:</b> {{ f.epss }}{% endif %}{% if f.kev %}<br><b>CISA KEV: yes (known exploited)</b>{% endif %}</p>
-{% if f.description %}<p>{{ f.description }}</p>{% endif %}{% if f.impact %}<p><b>Impact:</b> {{ f.impact }}</p>{% endif %}
-{% if f.evidence %}<b>Evidence</b><pre>{{ f.evidence }}</pre>{% endif %}
-{% if f.remediation %}<p><b>Remediation:</b> {{ f.remediation }}</p>{% endif %}</details>{% endfor %}
+<h2>4. Findings and how to fix them</h2>
+{% for f in live %}<details class="card" {% if client and loop.index<=3 %}open{% endif %}><summary><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }} <span class="tag">{{ f.fix_status|replace('_',' ') }}</span>{% if not client %} <span class="tag">priority {{ f.priority }}</span> <span class="tag">{{ f.verification }}</span>{% endif %}</summary>
+<p><b>What this means:</b> {{ f.guide.what }}</p>
+<p><b>Why it matters:</b> {{ f.guide.why }}</p>
+<p><b>When to fix:</b> {{ f.deadline }} &middot; <b>Who:</b> {{ f.guide.who }} &middot; <b>Effort:</b> {{ f.guide.effort }}</p>
+<p><b>Where:</b> {{ f.url or f.asset }}</p>
+{% if f.guide.steps %}<b>How to fix</b><ol>{% for st in f.guide.steps %}<li>{{ st }}</li>{% endfor %}</ol>{% endif %}
+{% for label,code in f.guide.snippets.items() %}<b>{{ label }}</b><pre>{{ code }}</pre>{% endfor %}
+{% if f.guide.verify %}<b>How to confirm it is fixed</b><ul>{% for v in f.guide.verify %}<li>{{ v }}</li>{% endfor %}</ul>{% endif %}
+{% if not client %}<p class="mu"><b>Detected by:</b> {{ f.sources|join(', ') }} &middot; confidence {{ f.confidence }}{% if f.cwe %} &middot; {{ f.cwe|join(', ') }}{% endif %}{% if f.cve %} &middot; {{ f.cve|join(', ') }}{% endif %}{% if f.kev %} &middot; <b>CISA KEV: actively exploited</b>{% endif %}</p>
+{% if f.evidence %}<b>Evidence</b><pre>{{ f.evidence }}</pre>{% endif %}{% endif %}
+{% if f.fix_note %}<p><b>Note:</b> {{ f.fix_note }}</p>{% endif %}</details>{% endfor %}
 {% if fp %}<h3>Suppressed as false positives ({{ fp|length }})</h3><ul>{% for f in fp %}<li>{{ f.title }} &mdash; {{ f.url }}</li>{% endfor %}</ul>{% endif %}
 
 {% if diff %}<h2>5. Changes since previous scan</h2><div class="card">New: {{ diff.new|length }} &middot; Fixed: {{ diff.fixed|length }} &middot; Still open: {{ diff.persistent|length }} &middot; Regressions (new medium+): {{ diff.regressions|length }}</div>
@@ -50,13 +58,14 @@ details>summary{cursor:pointer;font-weight:600}
 <table><tr><th>Capability</th><th>Status</th><th>Covered by</th><th>Needs / limitation</th></tr>
 {% for r in coverage.rows %}<tr><td>{{ r.name }}</td><td class="{{ r.status }}"><b>{{ r.status|replace('_',' ') }}</b></td><td>{{ r.covered_by|join(', ') or '-' }}</td><td>{{ r.needs }} {{ r.note }}{% if r.detail and r.detail!='ok' %}<br><small>{{ r.detail }}</small>{% endif %}</td></tr>{% endfor %}</table>
 
-<h2>7. Tool execution status</h2>
+{% if not client %}<h2>7. Tool execution status</h2>
 <table><tr><th>Tool</th><th>Status</th><th>Findings</th><th>Detail</th></tr>
 {% for t in tools %}<tr><td>{{ t.tool }}</td><td>{{ t.status }}</td><td>{{ t.findings }}</td><td>{{ t.detail }}</td></tr>{% endfor %}</table>
 {% if summary.intel %}<p>Threat-intel enrichment: KEV={{ summary.intel.kev }}, EPSS={{ summary.intel.epss }}</p>{% endif %}
 
-<h2>8. Asset inventory</h2>
+{% endif %}
+{% if not client %}<h2>8. Asset inventory</h2>
 <table><tr><th>Type</th><th>Value</th><th>Details</th></tr>{% for a in assets %}<tr><td>{{ a.type }}</td><td>{{ a.value }}</td><td>{{ a.get('server','') }} {{ a.get('tech','') }} {{ a.get('service','') }} {{ a.get('status','') }}</td></tr>{% endfor %}</table>
 
-<h2>9. Risk methodology</h2><div class="card">{{ methodology }}</div>
+<h2>9. Risk methodology</h2><div class="card">{{ methodology }}</div>{% endif %}
 </main></body></html>

@@ -166,7 +166,14 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
 
         # ---- correlation / enrichment / risk -------------------------------------
         findings = correlation.deduplicate(all_findings)
-        intel_status = await intel.enrich(findings) if enrich else {"kev": "disabled", "epss": "disabled"}
+        if enrich:
+            kev, kev_src = await intel.load_kev()
+            findings += correlation.deduplicate(intel.kev_stack_findings(assets, findings, kev, host)) if kev else []
+            findings = correlation.deduplicate(findings)
+            intel_status = await intel.enrich(findings, kev)
+            intel_status["kev_source"] = kev_src
+        else:
+            intel_status = {"kev": "disabled", "epss": "disabled"}
         findings = correlation.apply_suppressions(findings, suppressions or [])
         paths = correlation.attack_paths(findings)
         ranked = risk.rank(findings)

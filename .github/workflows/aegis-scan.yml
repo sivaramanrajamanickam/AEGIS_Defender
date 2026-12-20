@@ -34,6 +34,8 @@ jobs:
           git clone --depth 1 https://github.com/testssl/testssl.sh /opt/testssl && sudo ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh
           nuclei -update-templates -silent || true
           docker pull ghcr.io/zaproxy/zaproxy:stable
+      - name: Refresh threat intel (KEV snapshot, nuclei templates, trivy DB)
+        run: aegis update
       - name: Tool health (installed AND executing)
         run: aegis tools
       - name: Clone client source (optional)

@@ -89,6 +89,17 @@ class AuditEvent(Base):
     message = Column(Text)
 
 
+class Remediation(Base):
+    """Per-client fix tracking; keyed by target+finding id so it survives re-scans."""
+    __tablename__ = "remediation"
+    pk = Column(Integer, primary_key=True, autoincrement=True)
+    target_id = Column(String, ForeignKey("targets.id"), index=True)
+    fid = Column(String, index=True)
+    status = Column(String, default="open")     # open | in_progress | fixed | accepted_risk
+    note = Column(Text, default="")
+    updated = Column(Float, default=time.time)
+
+
 class Store:
     def __init__(self, url: str | None = None):
         url = url or db_url()
@@ -147,3 +158,20 @@ class Store:
             if target_id:
                 q = q.where(Scan.target_id == target_id)
             return list(s.execute(q).scalars())
+
+    def remediation(self, target_id: str) -> dict:
+        with self.session() as s:
+            return {r.fid: {"status": r.status, "note": r.note} for r in
+                    s.execute(select(Remediation).where(Remediation.target_id == target_id)).scalars()}
+
+    def set_remediation(self, target_id: str, fid: str, status: str, note: str = ""):
+        if status not in ("open", "in_progress", "fixed", "accepted_risk"):
+            raise ValueError("bad status")
+        with self.session() as s:
+            r = s.execute(select(Remediation).where(Remediation.target_id == target_id, Remediation.fid == fid)).scalar_one_or_none()
+            if r is None:
+                r = Remediation(target_id=target_id, fid=fid)
+                s.add(r)
+            r.status, r.note, r.updated = status, note[:2000], time.time()
+            s.commit()
+        self.audit("remediation", f"{fid} -> {status}")
