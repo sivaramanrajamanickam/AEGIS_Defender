@@ -57,7 +57,9 @@ def cmd_scan(a):
                     print(f"REFUSED: set env AEGIS_PASS_{key} (or AEGIS_COOKIE_{key}) for account '{label}'. Passwords are never taken from the command line.", file=sys.stderr); return 2
                 pw = getpass.getpass(f"Password for test account '{label}' ({user}): ")
             accts.append(Account(label, user, pw, ck))
-        auth_cfg = AuthConfig(accts, a.login_url or "", a.login_mode)
+        auth_cfg = AuthConfig(accts, a.login_url or "", a.login_mode, user_selector=a.user_selector or "", pass_selector=a.pass_selector or "", submit_selector=a.submit_selector or "")
+        if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
+            print("REFUSED: give BOTH --user-selector and --pass-selector, or neither.", file=sys.stderr); return 2
     try:
         tid = register_target(store, a.url, scope, auth, a.project)
     except ScopeError as e:
@@ -171,6 +173,7 @@ def main(argv=None):
     s.add_argument("--zap-active", action="store_true", help="ZAP full ACTIVE scan (attacks forms/parameters; needs --profile advanced --approve-advanced; use on a test copy)")
     s.add_argument("--accounts-authorised", action="store_true", help="Confirm the client supplied these accounts for testing")
     s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json", "browser"], default="form")
+    s.add_argument("--user-selector", help="Browser login: CSS selector of the username box, e.g. '#credential'"); s.add_argument("--pass-selector", help="Browser login: CSS selector of the password box, e.g. '#password'"); s.add_argument("--submit-selector", help="Browser login: CSS selector of the login button (optional)")
     s.set_defaults(f=cmd_scan)
     r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")
     r.add_argument("--previous", help="Earlier scan id to compare against"); r.add_argument("--out"); r.set_defaults(f=cmd_report)

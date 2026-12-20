@@ -130,6 +130,7 @@ Open a command window in the AEGIS folder and prefix with `.venv\Scripts\` (the 
 | Include sub-sites | add `--include client.example --include "*.client.example"` |
 | Signed in as two roles | add `--account user:alice --account admin:bob --accounts-authorised` (asks for each password, hidden; or set env `AEGIS_PASS_USER`, `AEGIS_PASS_ADMIN`) |
 | Custom login page / JSON login | add `--login-url https://client.example/login` (and `--login-mode json`) |
+| Tell AEGIS which boxes to use (when auto-detect fails) | Dashboard: fill *Username box id* and *Password box id*; CLI: `--user-selector '#credential' --pass-selector '#password'`. Right-click the box in Chrome, Inspect, and read its `id=` (use `#` + the id) |
 | Login form drawn by JavaScript (React, Next.js, Vue - the page source has no `<form>`) | `--login-mode browser` (a headless browser types the credentials). The default `form` mode switches to the browser by itself when it finds no form. Needs `pip install playwright` (done by `1_SETUP.bat`). In the dashboard: *Login type > Real browser* |
 | JavaScript sites | add `--js-crawl` |
 | Input probes + rate-limit tests | `--profile advanced --approve-advanced` |

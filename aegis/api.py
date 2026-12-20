@@ -66,6 +66,9 @@ class ScanReq(BaseModel):
     accounts_authorised: bool = False       # operator confirms the client supplied these accounts for testing
     login_url: str = ""
     login_mode: str = "form"
+    user_selector: str = ""
+    pass_selector: str = ""
+    submit_selector: str = ""
     js_crawl: bool = False                  # also explore JavaScript-built pages with a headless browser (needs Playwright)
     zap_active: bool = False                # ZAP full active attack scan (advanced + approval only)
 
@@ -115,6 +118,13 @@ async def start(req: ScanReq):
         from .modules.auth import Account, AuthConfig
         auth_cfg = AuthConfig([Account(a.label.strip()[:30] or f"user{i + 1}", a.username, a.password.get_secret_value(), a.cookie.get_secret_value(), a.bearer.get_secret_value())
                                for i, a in enumerate(req.accounts)], req.login_url, req.login_mode)
+        import re as _re
+        for nm, val in (("user_selector", req.user_selector), ("pass_selector", req.pass_selector), ("submit_selector", req.submit_selector)):
+            if val and not _re.fullmatch(r"[#.\w\-\[\]=\"'\s:>]{1,100}", val):
+                raise HTTPException(400, f"{nm}: use a simple CSS selector such as #password or input[name=pass]")
+            setattr(auth_cfg, nm, val.strip())
+        if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
+            raise HTTPException(400, "Give BOTH the username box and the password box (e.g. #credential and #password), or neither.")
         store.audit("auth_accounts_declared", f"{req.url} labels={[a.label for a in auth_cfg.accounts]} (credentials held in memory only)")
     try:
         scope = Scope(include_hosts=req.include or [urlparse(req.url).hostname], exclude_hosts=req.exclude_hosts,

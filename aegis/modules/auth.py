@@ -58,6 +58,9 @@ class AuthConfig:
     login_mode: str = "form"         # "form" (HTML login form; falls back to the browser when the page has none), "json" (POST JSON to login_url) or "browser" (real headless browser fills the form)
     json_user_key: str = "username"
     json_pass_key: str = "password"
+    user_selector: str = ""          # browser login: CSS selector of the username box, e.g. "#credential" (optional; auto-detected when empty)
+    pass_selector: str = ""          # browser login: CSS selector of the password box, e.g. "#password"
+    submit_selector: str = ""        # browser login: CSS selector of the login button (optional)
 
     def secrets(self) -> list[str]:
         return [s for a in self.accounts for s in a.secrets()]
@@ -257,9 +260,20 @@ async def _login_json(aud, cfg, acct, s: Session) -> Session:
 
 
 # ------------------------------------------------------------------ browser (JavaScript sites) login ---
-FIND_FIELDS_JS = """() => {
+FIND_FIELDS_JS = """(sel) => {
   const vis = e => { const r = e.getBoundingClientRect(), st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && !e.disabled; };
   document.querySelectorAll('[data-aegis]').forEach(e => e.removeAttribute('data-aegis'));
+  if (sel && sel.u && sel.p) {            // the operator told us exactly which boxes to use
+    let u, pw, b;
+    try { u = document.querySelector(sel.u); pw = document.querySelector(sel.p); b = sel.s ? document.querySelector(sel.s) : null; } catch (e) { return {n: 0, badSelector: true}; }
+    if (!u || !pw || !vis(u) || !vis(pw)) return {n: 0, selectorMissing: true};
+    u.setAttribute('data-aegis', 'user'); pw.setAttribute('data-aegis', 'pw');
+    const root = pw.form || pw.closest('main,section,form') || document.body;
+    const btns = b ? [b] : [...root.querySelectorAll('button,input[type=submit],[role=button]')].filter(vis);
+    const sb = b || btns.find(x => /log ?in|sign ?in|submit|masuk|continue|next|login/i.test(x.innerText || x.value || '')) || btns.find(x => (x.getAttribute('type') || 'submit') === 'submit');
+    if (sb) sb.setAttribute('data-aegis', 'submit');
+    return {n: 1, user: true, submit: !!sb, explicit: true};
+  }
   const pws = [...document.querySelectorAll('input[type=password]')].filter(vis);
   if (pws.length !== 1) return {n: pws.length};
   const pw = pws[0];
@@ -381,11 +395,19 @@ async def _login_browser(aud, cfg, acct, s: Session, note: str = "") -> Session:
                         await page.wait_for_selector("input[type=password]", state="visible", timeout=6000)
                     except Exception:
                         pass
-                    info = await page.evaluate(FIND_FIELDS_JS)
+                    sel = {"u": cfg.user_selector, "p": cfg.pass_selector, "s": cfg.submit_selector}
+                    try:
+                        await page.wait_for_selector(cfg.pass_selector, state="visible", timeout=6000) if cfg.pass_selector else None
+                    except Exception:
+                        pass
+                    info = await page.evaluate(FIND_FIELDS_JS, sel)
                     if info.get("n", 0) >= 1:
                         found, login_page = info, u
                         break
                 if not found:
+                    if cfg.user_selector and cfg.pass_selector:
+                        s.detail = note + f"the boxes you named ({cfg.user_selector} and {cfg.pass_selector}) were not found/visible on " + (cfg.login_url or "the login pages tried") + ". Check the ids, or the login page address."
+                        return s
                     s.detail = note + "no password box appeared on " + (cfg.login_url or "the common login paths") + " even after the page's JavaScript ran. Give the exact login page address or use a session cookie."
                     return s
                 if found.get("n") != 1:

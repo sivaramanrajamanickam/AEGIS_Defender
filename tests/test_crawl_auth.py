@@ -406,3 +406,30 @@ def test_browser_login_wrong_password_is_one_attempt(jsapp):
     assert len(JsLogin.logins) == 1                                  # one attempt, no retries
     assert any("NOT performed" in t for t in titles(wa))
     assert "WRONG-pass-99" not in json.dumps([f.__dict__ for f in wa.findings], default=str) + json.dumps(wa.assets, default=str)
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_browser_login_with_named_boxes_and_bad_names(jsapp):
+    crawl = {"enabled": False}
+    good = AuthConfig([Account("user", "alice", "jspass-4Z!k")], jsapp + "/auth/login", "browser", user_selector="#u", pass_selector="#p")
+    wa = run(jsapp, profile="active_safe", auth_cfg=good, crawl=crawl)
+    s = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert s["ok"], s["detail"]
+    JsLogin.logins.clear()
+    bad = AuthConfig([Account("user", "alice", "jspass-4Z!k")], jsapp + "/auth/login", "browser", user_selector="#nope", pass_selector="#alsonope")
+    wa = run(jsapp, profile="active_safe", auth_cfg=bad, crawl=crawl)
+    s = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert not s["ok"] and "#nope" in s["detail"] and JsLogin.logins == []        # nothing was typed or sent
+
+
+def test_api_selector_validation(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from aegis import api
+    from aegis.db import Store
+    monkeypatch.setattr(api, "store", Store(f"sqlite:///{tmp_path/'s.db'}")); monkeypatch.setattr(api, "TOKEN", "t")
+    base = {"url": "http://127.0.0.1:9", "authorised_by": "x", "statement": "written permission ref 1234", "profile": "active_safe", "accounts_authorised": True,
+            "accounts": [{"label": "user", "username": "a", "password": "pw123456"}], "login_mode": "browser"}
+    c = TestClient(api.app); h = {"Authorization": "Bearer t"}
+    assert c.post("/api/scans", json={**base, "user_selector": "#credential"}, headers=h).status_code == 400            # only one of the two
+    r = c.post("/api/scans", json={**base, "user_selector": "#a", "pass_selector": "x<script>"}, headers=h)
+    assert r.status_code == 400 and "CSS selector" in r.json()["detail"]
