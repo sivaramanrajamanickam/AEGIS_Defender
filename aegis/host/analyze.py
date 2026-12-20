@@ -148,7 +148,8 @@ def _windows(d: dict) -> tuple[list[Finding], list[dict]]:
     ed = osd.get("edition") or ""
 
     # Support status
-    e = _eol(build, ed)
+    caption = str(osd.get("caption") or "")
+    e = _eol(build, ed) if re.search(r"Windows (10|11)\b", caption) else None   # Windows Server shares build numbers but has its own lifecycle
     if e:
         name, end, verified = e
         if end and end < dt.date.today().isoformat():
@@ -156,7 +157,9 @@ def _windows(d: dict) -> tuple[list[Finding], list[dict]]:
                           f"{osd.get('caption')} build {build}; end of servicing {end} (date table last verified {verified}; confirm at Microsoft Lifecycle)",
                           "New vulnerabilities in the operating system will never be patched for this version.",
                           "Upgrade to a supported Windows 11 release. Windows 10 PCs enrolled in Extended Security Updates (ESU) still get patches - AEGIS cannot see ESU enrolment, so check Windows Update."))
-    elif build:
+    elif not re.search(r"Windows (10|11)\b", caption) and caption:
+        na.append({"check": "Operating-system support status", "reason": f"{caption}: AEGIS only knows Windows 10/11 lifecycle dates - check Microsoft Lifecycle"})
+    elif build and re.search(r"Windows (10|11)\b", caption):
         na.append({"check": "Windows version support status", "reason": f"build {build} not in AEGIS table - check Microsoft lifecycle manually"})
 
     # Firewall

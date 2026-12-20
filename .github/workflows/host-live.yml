@@ -45,14 +45,18 @@ jobs:
           if ($j.findings.Count -lt 3) { throw "implausibly few findings from a real Windows host" }
           "open ports recorded: " + (@($j.assets | Where-Object { $_.type -eq "open_port" }).Count)
           $j.findings | Sort-Object severity | ForEach-Object { "{0,-8} {1}" -f $_.severity, $_.title }
+      - name: Gather reports into the workspace
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "$env:USERPROFILE\Documents\AEGIS_reports\*" out -ErrorAction SilentlyContinue
+          Copy-Item client.json, client_report.* out -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-host-audit
-          path: |
-            client.json
-            client_report.*
-            ~/Documents/AEGIS_reports/*
+          path: out
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -87,7 +91,7 @@ jobs:
           print(len(titles),"findings"); print("\n".join(titles[:40]))
           assert any("webshell" in t.lower() or "backdoor" in t.lower() for t in titles), "planted webshell not detected"
           print(rep["coverage"]["summary"])
-          assert any("EICAR" in t for t in titles), "ClamAV did not flag the EICAR test file"
+          assert any("eicar" in t.lower() for t in titles), "ClamAV did not flag the EICAR test file"
           assert any("Lynis" in t for t in titles), "Lynis produced nothing"
           PY
       - uses: actions/upload-artifact@v4

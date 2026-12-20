@@ -161,3 +161,9 @@ def test_api_host_import(tmp_path, monkeypatch):
     d = c.get(f"/api/scans/{r.json()['scan_id']}", headers=h).json()
     assert any(a["type"] == "open_port" for a in d["assets"]) and any(f["rule_id"].startswith("host:lnx") for f in d["findings"])
     assert c.post("/api/host/audit", headers=h, json={"report": {"meta": {}}}).status_code == 400
+
+
+def test_windows_server_not_judged_by_client_eol_table():
+    d = json.loads(json.dumps(WIN_WEAK)); d["os"] = {"caption": "Microsoft Windows Server 2025 Datacenter", "build": 26100, "edition": "ServerDatacenter"}
+    fs, na = A.analyze(d)
+    assert "host:win:os-eol" not in rules(fs) and any("Windows Server" in n["reason"] or "Windows 10/11" in n["reason"] for n in na)
