@@ -322,6 +322,36 @@ KB += [
         ["Re-run the audit: the product no longer lists those CVEs", "Check the version: Windows Settings > Apps; Linux `apt policy PACKAGE`"])),
 ]
 
+KB += [
+    (r"^auth:cross:|^auth:anon-access", _g("A user (or a visitor) can open pages that belong to someone else or need a higher role.",
+        "Broken access control is the number-one web weakness: customers can read each other's data, or ordinary users can reach admin tools, just by typing a URL.", "Developer", "1-3 days",
+        ["Open the listed URL while signed in as the lower-privileged account and compare with the other account to confirm.", "Add a server-side check on EVERY request: is the user signed in, and do they own this record / hold the needed role?",
+         "Do not rely on hiding menu links. Deny by default; add an allow rule per role.", "For ID-based URLs (/account?id=7) look up the record using the signed-in user's id, not the id in the URL.", "Log and alert on denied attempts."],
+        {"node": "app.get('/account/:id', requireLogin, (req,res)=>{ if (req.user.id !== +req.params.id && !req.user.isAdmin) return res.sendStatus(403); ... })",
+         "php": "if ($_SESSION['uid'] !== (int)$_GET['id'] && !is_admin()) { http_response_code(403); exit; }",
+         "wordpress": "if ( ! current_user_can( 'manage_options' ) ) { wp_die( 'Forbidden', 403 ); }"},
+        ["Repeat the request as the other account: HTTP 403/404 or a redirect to login", "Re-run AEGIS with the same accounts"])),
+    (r"^auth:fixation|^auth:cookie|^auth:logout|^auth:cache", _g("The session (the 'you are logged in' cookie) is not handled safely.",
+        "Weak session handling lets an attacker hijack an account: by planting a known session id, stealing a cookie, or reusing one after the user logged out.", "Developer", "2-4 hours",
+        ["Create a NEW session id when a user logs in (regenerate the session).", "Set Secure, HttpOnly and SameSite=Lax on the session cookie.", "At logout destroy the session on the server, not just the browser cookie.", "Send Cache-Control: no-store on signed-in pages."],
+        {"php": "session_regenerate_id(true);  // right after a successful login\nsession_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Lax']);",
+         "node": "req.session.regenerate(()=>{ req.session.uid = user.id; });  // express-session\napp.use(session({cookie:{secure:true,httpOnly:true,sameSite:'lax'}}));",
+         "wordpress": "Use a current WordPress; if a plugin handles login, update it. Add: add_action('send_headers', fn() => header('Cache-Control: no-store'));"},
+        ["Log in twice: the SID cookie value differs each time", "After logout, replaying the old cookie returns the login page"])),
+    (r"^probe:sqli", _g("A page passes user input straight into a database query.", "SQL injection lets an attacker read, change or delete the whole database, often including admin passwords.", "Developer", "1-3 days",
+        ["Replace string-built queries with parameterised queries / prepared statements.", "Give the database account only the rights it needs.", "Hide database error messages from visitors.", "Rotate any credentials stored in that database if abuse is suspected."],
+        {"php": "$st = $pdo->prepare('SELECT * FROM items WHERE id = ?'); $st->execute([$_GET['id']]);", "node": "db.query('SELECT * FROM items WHERE id = $1', [req.query.id])",
+         "wordpress": "$wpdb->get_row( $wpdb->prepare( 'SELECT * FROM t WHERE id = %d', $id ) );"}, ["Appending ' to the parameter no longer shows an error", "Re-run AEGIS"])),
+    (r"^probe:reflect", _g("Text typed into the address bar is printed back on the page without being made safe.", "An attacker can craft a link that runs their script in a victim's browser (cross-site scripting) and act as that user.", "Developer", "2-8 hours",
+        ["HTML-escape every value placed in a page (use the framework's auto-escaping).", "Never build HTML by concatenating request values.", "Add a Content-Security-Policy without 'unsafe-inline'."],
+        {"php": "echo htmlspecialchars($_GET['q'], ENT_QUOTES, 'UTF-8');", "node": "// use a template engine with auto-escape (EJS <%= %>, Handlebars {{ }}); avoid res.send('<div>'+req.query.q)",
+         "wordpress": "echo esc_html( $_GET['q'] );"}, ["View the page source: < and \" appear as &lt; and &quot;"])),
+    (r"^probe:redirect", _g("A page forwards visitors to any address supplied in the link.", "Attackers use your trusted domain in phishing links that bounce victims to a fake site.", "Developer", "1 hour",
+        ["Accept only relative paths or addresses from an allow-list for next/redirect/return parameters."], {"php": "$to = $_GET['next']; if (!preg_match('#^/[^/]#', $to)) $to = '/';", "node": "if (!/^\\/(?!\\/)/.test(next)) next = '/';"}, ["?next=https://example.org stays on your site"])),
+    (r"^crawl:error|^api:verbose", _g("Error pages show technical details (stack traces, SQL errors, file paths).", "They reveal the framework, code paths and database structure to attackers.", "Developer", "30 min",
+        ["Turn off debug mode in production.", "Show a generic error page; log details privately."], {"php": "ini_set('display_errors','0');", "node": "process.env.NODE_ENV='production'", "wordpress": "define('WP_DEBUG', false);"}, ["Trigger an error: only a generic page is shown"])),
+]
+
 KB = [(re.compile(rx), g) for rx, g in KB]
 
 

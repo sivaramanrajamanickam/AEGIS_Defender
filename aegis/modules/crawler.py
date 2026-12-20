@@ -1,0 +1,365 @@
+"""Scope-bound site crawler.
+
+Follows links breadth-first inside the authorised scope and records every page,
+form, script and query parameter it finds. Rules that keep it safe on a client's
+live site:
+
+* every request goes through ScopeGuard (hosts, excluded paths, rate limit, redirects)
+* GET only - forms are RECORDED, never submitted
+* links that look state-changing (logout, delete, cancel, checkout ...) are not followed
+* hard limits on pages, depth, and wall-clock time; the result says which limit stopped it
+* 'not crawled' items are listed with the reason, never silently dropped
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse, urlunparse, parse_qsl
+
+from ..models import Finding, Verification as V
+from ..scope import ScopeError
+
+CONF, LIKELY, MANUAL = V.CONFIRMED.value, V.LIKELY.value, V.NEEDS_MANUAL.value
+
+# Links matching this are never requested: a GET on them can change data or end a session.
+UNSAFE_URL = re.compile(
+    r"(?i)(log-?out|sign-?out|signoff|logoff|delete|remove|destroy|unsubscribe|deactivate|cancel|revoke|purge|wipe|"
+    r"uninstall|clear-?cache|reset|checkout|add-?to-?cart|/cart/add|/pay(ment)?\b|/buy\b|/order/(place|confirm)|approve|reject|"
+    r"/delete|[?&](action|op|do)=(delete|remove|del|destroy|logout|cancel))")
+STATIC_EXT = re.compile(r"(?i)\.(png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|eot|otf|mp4|webm|mp3|wav|avi|mov|pdf|zip|gz|tgz|tar|7z|rar|exe|msi|dmg|iso|docx?|xlsx?|pptx?|css|map)(\?|$)")
+TRACKING = re.compile(r"(?i)^(utm_|fbclid|gclid|mc_|_ga)")
+LOGIN_HINT = re.compile(r"(?i)(log ?in|sign ?in|password)")
+
+ERROR_SIGNS = [
+    (re.compile(r"Traceback \(most recent call last\)"), "Python stack trace"),
+    (re.compile(r"(?i)\bat [\w.$]+\([\w]+\.java:\d+\)"), "Java stack trace"),
+    (re.compile(r"(?i)(Warning|Fatal error|Parse error|Notice): .{3,120} in (/|[A-Z]:\\)[^\s]+ on line \d+"), "PHP error with file path"),
+    (re.compile(r"(?i)You have an error in your SQL syntax|SQLSTATE\[|ORA-\d{5}|Unclosed quotation mark|PG::\w+Error|sqlite3\.OperationalError|syntax error at or near"), "database error text"),
+    (re.compile(r"(?i)Server Error in '/' Application|System\.\w+Exception:|ASP\.NET is configured to show verbose"), "ASP.NET error page"),
+    (re.compile(r"(?i)Whoops, looks like something went wrong|Symfony\\Component|Illuminate\\\w+"), "framework debug page"),
+]
+INTERNAL_IP = re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b")
+COMMENT_HINT = re.compile(r"(?i)(password|passwd|secret|api[_-]?key|token|credential|todo|fixme|hack|debug|internal|backdoor)")
+
+
+class _Parser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links, self.scripts, self.forms, self.comments = [], [], [], []
+        self.title, self._in_title, self._form = "", False, None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: (v or "") for k, v in attrs}
+        if tag in ("a", "area") and a.get("href"):
+            self.links.append(a["href"])
+        elif tag in ("iframe", "frame") and a.get("src"):
+            self.links.append(a["src"])
+        elif tag == "script" and a.get("src"):
+            self.scripts.append(a["src"])
+        elif tag == "meta" and a.get("http-equiv", "").lower() == "refresh":
+            m = re.search(r"url=(\S+)", a.get("content", ""), re.I)
+            if m:
+                self.links.append(m.group(1).strip("'\""))
+        elif tag == "title":
+            self._in_title = True
+        elif tag == "form":
+            self._form = {"action": a.get("action", ""), "method": (a.get("method") or "get").lower(), "inputs": [], "id": a.get("id", "")}
+            self.forms.append(self._form)
+        elif tag in ("input", "select", "textarea", "button") and self._form is not None and a.get("name"):
+            self._form["inputs"].append({"name": a["name"], "type": (a.get("type") or tag).lower(), "value": a.get("value", ""),
+                                         "autocomplete": a.get("autocomplete", "").lower()})
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        elif tag == "form":
+            self._form = None
+
+    def handle_data(self, data):
+        if self._in_title and len(self.title) < 200:
+            self.title += data.strip()
+
+    def handle_comment(self, data):
+        self.comments.append(data)
+
+
+def parse_html(text: str) -> _Parser:
+    p = _Parser()
+    try:
+        p.feed(text)
+        p.close()
+    except Exception:          # malformed HTML must never stop a crawl
+        pass
+    return p
+
+
+def normalise(url: str) -> str:
+    p = urlparse(url)
+    q = "&".join(f"{k}={v}" for k, v in sorted(parse_qsl(p.query, keep_blank_values=True)) if not TRACKING.match(k))
+    path = re.sub(r"/{2,}", "/", p.path or "/")
+    return urlunparse((p.scheme, p.netloc.lower(), path, "", q, ""))
+
+
+@dataclass
+class CrawlResult:
+    label: str = "anonymous"
+    pages: dict = field(default_factory=dict)       # url -> {status, depth, ctype, title, size, hash}
+    forms: list = field(default_factory=list)       # {page, action, method, inputs}
+    params: dict = field(default_factory=lambda: defaultdict(set))   # url(no query) -> {param names}
+    param_urls: dict = field(default_factory=dict)  # normalised url with query -> page that linked it
+    scripts: set = field(default_factory=set)
+    external: set = field(default_factory=set)
+    skipped: Counter = field(default_factory=Counter)
+    unsafe_seen: list = field(default_factory=list)
+    limit_hit: str = ""
+    errors: int = 0
+    texts: dict = field(default_factory=dict)       # url -> body (kept for analysis, trimmed)
+
+    def summary(self) -> str:
+        sk = ", ".join(f"{n} {k}" for k, n in self.skipped.most_common()) or "none"
+        lim = f"; STOPPED by {self.limit_hit} (more pages may exist)" if self.limit_hit else "; ran to completion"
+        return (f"{self.label}: {len(self.pages)} pages fetched, {len(self.forms)} forms, {len(self.scripts)} scripts, "
+                f"{len(self.external)} out-of-scope links not followed; not crawled: {sk}{lim}")
+
+
+async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150, max_depth=4, max_seconds=420,
+                extra_seed_sources=True) -> CrawlResult:
+    """Breadth-first crawl using the auditor's ScopeGuard. `client` carries cookies/headers (anonymous or logged-in)."""
+    g = aud.g
+    res = CrawlResult(label=label)
+    t0 = time.monotonic()
+    seen: set[str] = set()
+    variants: Counter = Counter()
+    queue: list[tuple[str, int]] = []
+
+    def enqueue(u: str, depth: int, via_link=True):
+        try:
+            u = normalise(urljoin(aud.base + "/", u))
+        except ValueError:
+            return
+        p = urlparse(u)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return
+        if not g.host_allowed(p.hostname):
+            res.external.add(p.hostname)
+            return
+        if STATIC_EXT.search(u):
+            res.skipped["static files"] += 1
+            return
+        if UNSAFE_URL.search(u):
+            res.skipped["state-changing-looking links"] += 1
+            if len(res.unsafe_seen) < 20:
+                res.unsafe_seen.append(u)
+            return
+        if u in seen:
+            return
+        # many different query strings on one path (calendars, filters) would explode the crawl
+        key = (p.netloc, p.path, tuple(sorted(k for k, _ in parse_qsl(p.query))))
+        variants[key] += 1
+        if variants[key] > 4:
+            res.skipped["repeated query variants"] += 1
+            return
+        seen.add(u)
+        queue.append((u, depth))
+
+    for s in seeds:
+        enqueue(s, 0)
+    if extra_seed_sources:
+        for path in ("/robots.txt", "/sitemap.xml"):
+            r = await aud.get(aud.base + path, client=client)
+            if r is None or r.status_code != 200:
+                continue
+            if path.endswith("robots.txt"):
+                for ln in r.text.splitlines()[:300]:
+                    m = re.match(r"(?i)\s*(?:allow|disallow|sitemap)\s*:\s*(\S+)", ln)
+                    if m and "*" not in m.group(1) and m.group(1) != "/":
+                        enqueue(m.group(1), 1)
+            else:
+                for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", r.text)[:200]:
+                    enqueue(loc, 1)
+
+    i = 0
+    while i < len(queue):
+        if len(res.pages) >= max_pages:
+            res.limit_hit = f"page limit ({max_pages})"
+            break
+        if time.monotonic() - t0 > max_seconds:
+            res.limit_hit = f"time limit ({max_seconds}s)"
+            break
+        url, depth = queue[i]
+        i += 1
+        try:
+            r = await aud.get(url, client=client)
+        except ScopeError:
+            res.skipped["excluded by scope"] += 1
+            continue
+        if r is None:
+            res.errors += 1
+            continue
+        ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+        info = {"status": r.status_code, "depth": depth, "ctype": ctype, "size": len(r.content), "title": "", "cache": r.headers.get("cache-control", ""), "final_url": str(r.url) if str(r.url) != url else ""}
+        res.pages[url] = info
+        if "html" not in ctype and "xml" not in ctype and "json" not in ctype:
+            continue
+        text = r.text[:600_000]
+        if "json" in ctype or "xml" in ctype:
+            info["hash"] = hashlib.sha1(text.encode(errors="ignore"), usedforsecurity=False).hexdigest()[:12]
+            res.texts[url] = text[:60_000]
+            continue
+        info["hash"] = hashlib.sha1(text.encode(errors="ignore"), usedforsecurity=False).hexdigest()[:12]
+        res.texts[url] = text
+        p = parse_html(text)
+        info["title"] = p.title
+        info["comments"] = [c.strip()[:160] for c in p.comments if COMMENT_HINT.search(c)][:3]
+        for s in p.scripts:
+            res.scripts.add(urljoin(url, s))
+        for f in p.forms:
+            f = dict(f)
+            f["page"], f["action_url"] = url, normalise(urljoin(url, f["action"] or url))
+            res.forms.append(f)
+        if r.is_redirect and r.headers.get("location"):
+            enqueue(urljoin(url, r.headers["location"]), depth + 1)
+        if depth >= max_depth:
+            if p.links:
+                res.skipped["beyond depth limit"] += len(p.links)
+            continue
+        for ln in p.links:
+            if ln.startswith(("mailto:", "tel:", "javascript:", "#", "data:")):
+                continue
+            enqueue(ln, depth + 1)
+    left = len(queue) - i
+    if left > 0:
+        res.skipped["queued but not reached"] += left
+    for u in list(res.pages):
+        p = urlparse(u)
+        if p.query:
+            res.params[urlunparse((p.scheme, p.netloc, p.path, "", "", ""))].update(k for k, _ in parse_qsl(p.query))
+            res.param_urls[u] = u
+    for f in res.forms:
+        if f["method"] == "get":
+            names = [x["name"] for x in f["inputs"] if x["type"] not in ("submit", "button", "hidden", "password")]
+            if names:
+                res.params[f["action_url"].split("?")[0]].update(names)
+    return res
+
+
+# --------------------------------------------------------------- per-page analysis ---
+def analyse(aud, res: CrawlResult, authenticated: bool = False) -> list[Finding]:
+    """Passive checks over everything the crawl fetched. No extra requests."""
+    from . import malware
+    from .web import SECRET_PATTERNS, redact
+    out: list[Finding] = []
+    seen: set[str] = set()
+    tag = "Authenticated page: " if authenticated else ""
+
+    def add(rule, **kw):
+        if rule in seen:
+            return
+        seen.add(rule)
+        kw.setdefault("asset", aud.host)
+        kw.setdefault("source", "aegis-crawl")
+        out.append(Finding(rule_id=rule, **kw))
+
+    for url, text in res.texts.items():
+        if not text or "html" not in res.pages.get(url, {}).get("ctype", "html"):
+            pass
+        path = urlparse(url).path or "/"
+        for rx, label in ERROR_SIGNS:
+            m = rx.search(text)
+            if m:
+                add(f"crawl:error:{label}:{path}", title=f"{tag}Verbose error output ({label})", category="info-disclosure", severity="medium",
+                    url=url, evidence=text[max(0, m.start() - 40):m.end() + 60].replace("\n", " ")[:220], confidence="high", verification=CONF,
+                    cwe=["CWE-209"], impact="Error text reveals code paths, database details or framework internals that help an attacker.",
+                    remediation="Turn off debug/verbose errors in production and show a generic error page; log details server-side.")
+                break
+        ips = set(INTERNAL_IP.findall(text))
+        if ips:
+            add(f"crawl:internal-ip:{path}", title=f"{tag}Internal IP address disclosed in page", category="info-disclosure", severity="low", url=url,
+                evidence=", ".join(sorted(ips)[:3]), confidence="high", verification=CONF, cwe=["CWE-200"],
+                impact="Reveals the internal network layout.", remediation="Remove internal addresses from pages, headers and comments.")
+        if re.search(r"(?i)<title>\s*Index of /", text):
+            add(f"crawl:dirlist:{path}", title=f"{tag}Directory listing enabled", category="exposed-files", severity="medium", url=url,
+                evidence="Page title is 'Index of /...'", confidence="high", verification=CONF, cwe=["CWE-548"],
+                remediation="Disable directory indexing (Apache: Options -Indexes; nginx: autoindex off).")
+        for c in res.pages.get(url, {}).get("comments", []):
+            add(f"crawl:comment:{path}:{hashlib.sha1(c.encode(), usedforsecurity=False).hexdigest()[:6]}", title=f"{tag}Sensitive-looking HTML comment",
+                category="info-disclosure", severity="low", url=url, evidence=redact(c, 30), confidence="low", verification=MANUAL, cwe=["CWE-615"],
+                remediation="Strip developer comments from production HTML.")
+        for f in malware.scan_page(text, url, aud.host):
+            if f.rule_id not in seen:
+                seen.add(f.rule_id)
+                out.append(f)
+        for name, (rx, sev) in SECRET_PATTERNS.items():
+            if name.startswith(("Hard-coded", "JSON Web")):
+                continue          # too noisy on rendered pages; scripts are checked separately
+            for m in list(rx.finditer(text))[:1]:
+                val = m.group(0)
+                add(f"secret:{name}:{hashlib.sha1(val.encode(), usedforsecurity=False).hexdigest()[:8]}", title=f"{tag}Possible secret in page: {name}",
+                    category="secrets-exposure", severity=sev, url=url, evidence=redact(val), confidence="medium", verification=LIKELY, cwe=["CWE-798"],
+                    impact="Anything sent to the browser is visible to the user.", remediation="Revoke/rotate the secret and keep it server-side.")
+    for f in res.forms:
+        inputs, method = f["inputs"], f["method"]
+        pw = [x for x in inputs if x["type"] == "password"]
+        page, act = f["page"], f["action_url"]
+        if aud.base.startswith("https") and act.startswith("http://"):
+            add(f"crawl:form-http:{act}", title=f"{tag}Form submits to an insecure HTTP URL", category="frontend", severity="high", url=page,
+                evidence=f"action={act}", confidence="high", verification=CONF, cwe=["CWE-319"], remediation="Post forms only to https:// URLs.")
+        if pw and method == "get":
+            add(f"crawl:pw-get:{act}", title=f"{tag}Password field in a form using GET", category="frontend", severity="high", url=page,
+                evidence=f"form to {act} uses GET", confidence="high", verification=CONF, cwe=["CWE-598"],
+                remediation="Use POST so passwords do not end up in URLs, logs and history.")
+        if pw and not aud.base.startswith("https"):
+            add("crawl:pw-over-http", title=f"{tag}Login/password form served over plain HTTP", category="tls", severity="high", url=page,
+                evidence="password input on an http:// page", confidence="high", verification=CONF, cwe=["CWE-319"], remediation="Serve the whole site over HTTPS.")
+        if pw and not any(x["autocomplete"] in ("off", "new-password", "current-password") for x in pw) and len(pw) == 1:
+            pass          # autocomplete on login forms is a browser-feature trade-off; not reported
+        if method == "post" and not re.search(r"(?i)csrf|_token|authenticity|xsrf|nonce|__requestverification", " ".join(x["name"] for x in inputs)):
+            add(f"crawl:no-csrf:{act}", title=f"{tag}POST form without a visible anti-CSRF token", category="frontend", severity="low" if not authenticated else "medium",
+                url=page, evidence=f"form -> {act} fields: {', '.join(x['name'] for x in inputs)[:100]}", confidence="low", verification=MANUAL, cwe=["CWE-352"],
+                description="The token may be sent in a header or the site may rely on SameSite cookies; verify manually.",
+                remediation="Add per-session anti-CSRF tokens to every state-changing form and set SameSite=Lax/Strict on session cookies.")
+    for u in res.pages:
+        if re.search(r"(?i)[?&](password|passwd|pwd|token|access_token|session|sessionid|sid|apikey|api_key|auth)=", u):
+            add(f"crawl:secret-in-url:{urlparse(u).path}", title=f"{tag}Sensitive value in a URL query string", category="session-management", severity="medium", url=u.split("?")[0],
+                evidence="parameter name: " + ", ".join(sorted({k for k, _ in parse_qsl(urlparse(u).query) if re.search(r'(?i)pass|token|sess|sid|key|auth', k)})),
+                confidence="high", verification=CONF, cwe=["CWE-598"], impact="URLs are stored in browser history, proxy logs and Referer headers.",
+                remediation="Send secrets in POST bodies or headers, never in the URL.")
+    return out
+
+
+async def scan_scripts(aud, client, res: CrawlResult, cap=40) -> list[Finding]:
+    """Fetch same-scope scripts found anywhere in the crawl (beyond the home page ones) and look for secrets."""
+    from .web import SECRET_PATTERNS, redact
+    out, n, seen = [], 0, set()
+    for u in sorted(res.scripts):
+        if n >= cap:
+            break
+        p = urlparse(u)
+        if not p.hostname or not aud.g.host_allowed(p.hostname) or u in getattr(aud, "_seen_scripts", set()):
+            continue
+        n += 1
+        aud._seen_scripts = getattr(aud, "_seen_scripts", set()) | {u}
+        r = await aud.get(u, client=client)
+        if not r or r.status_code != 200:
+            continue
+        body = r.text[:1_500_000]
+        aud.js_texts.append(body)
+        for name, (rx, sev) in SECRET_PATTERNS.items():
+            for m in list(rx.finditer(body))[:1]:
+                val = m.group(1) if name.startswith("Hard-coded") else m.group(0)
+                if name.startswith("Hard-coded") and re.search(r"(?i)^(password|your|example|xxxx|changeme|\*+|<)", val):
+                    continue
+                rid = f"secret:{name}:{hashlib.sha1(val.encode(), usedforsecurity=False).hexdigest()[:8]}"
+                if rid in seen:
+                    continue
+                seen.add(rid)
+                out.append(Finding(title=f"Possible secret in client-side code: {name}", category="secrets-exposure", severity=sev, url=u, asset=aud.host,
+                                   source="aegis-crawl", evidence=redact(val), confidence="medium", verification=LIKELY, cwe=["CWE-798"], rule_id=rid,
+                                   impact="Anything shipped to the browser is public.", remediation="Revoke/rotate the secret and move the operation server-side."))
+        for ep in set(re.findall(r"""["'](/(?:api|v\d|rest|graphql|admin)[A-Za-z0-9_\-/{}.]*)["']""", body)):
+            aud.assets.append({"type": "endpoint", "value": urljoin(aud.base, ep), "source": "js-crawl"})
+    return out

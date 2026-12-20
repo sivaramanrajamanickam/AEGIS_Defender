@@ -1,5 +1,5 @@
 # What AEGIS can and cannot assess
-* Black-box checks only see what the internet sees. No authenticated or business-logic testing yet.
+* Black-box checks only see what the internet sees. Signed-in testing exists only when the client supplies test accounts (see below); business-logic testing is manual.
 * Absence of a finding in an area marked partial / not run / not assessed means nothing about that area.
 * "confirmed" = AEGIS directly observed it. Nuclei/Trivy results are "likely"; ZAP/Semgrep are "needs manual" until a human verifies.
 * Insider-threat, malware and file-integrity analysis require host access and agents (Wazuh/osquery) and are not implemented.
@@ -14,7 +14,10 @@
 - "Suspicious" connections and ports are heuristics (well-known backdoor/botnet ports, programs in user-writable folders). They are `needs_manual`: some legitimate apps match.
 - Windows end-of-support table is hand-maintained (`aegis/host/win_eol.json`, verified 2026-12-20). Windows 10 Extended Security Updates enrolment is not detectable.
 - Web/host malware detection is signature + heuristic. A clean result does not prove clean; use ClamAV and file-integrity comparison too. AEGIS skips its own signature file.
-- API exposure checks use a curated path list plus crawled endpoints; they cannot judge business intent and never test authorisation between users (BOLA) - that needs test accounts.
+- API exposure checks use a curated path list plus crawled endpoints; they cannot judge business intent and test authorisation between users only through the signed-in crawl comparison (needs test accounts); API-level BOLA fuzzing (Schemathesis) is not integrated.
 - Rate-limit test sends one burst of 30 requests and 8 failed logins; a CDN may behave differently at higher volume.
 - Cloud: guessed bucket names are off unless you set `probe_cloud_names` (a guessed name may belong to someone else). No cloud-account configuration audit yet.
 - The Windows collector and .bat files are verified on GitHub's Windows runner (host-live workflow), not on every Windows edition/locale.
+- **Crawler:** follows links in the HTML only (no JavaScript rendering), GET only, within page/depth/time limits that are printed in the report. Pages reachable only through forms, search boxes, JavaScript routing or a multi-step flow are not found. Links that look state-changing (logout, delete, cancel, pay) are deliberately not followed, so those pages are not assessed either.
+- **Signed-in testing:** needs working client-supplied accounts. One login attempt per account; a wrong password stops it and the report says "NOT performed". Access-control results compare what each account can fetch against what it was linked to: they are `likely`, and a human must confirm (a page may be shared on purpose). Two accounts are needed for any user-versus-user or user-versus-admin comparison. It does not submit forms, change data, test business logic, MFA flows, or CAPTCHA-protected logins.
+- **Input probes (advanced):** GET parameters only, one value each. Stored/blind XSS, blind SQL injection, POST bodies, JSON APIs and file uploads are not tested; use ZAP's active scan or a manual tester.

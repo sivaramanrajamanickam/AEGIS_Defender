@@ -60,14 +60,16 @@ class ResourceMonitor:
 
 async def run_scan(store: Store, target_id: str, profile: str | None = None, repo: str | None = None,
                    tools: list[str] | None = None, max_parallel: int = 2, suppressions: list[dict] | None = None,
-                   scan_id: str | None = None, enrich: bool = True, progress=None) -> str:
+                   scan_id: str | None = None, enrich: bool = True, progress=None,
+                   crawl: dict | None = None, auth_cfg=None) -> str:
     tgt = store.get_target(target_id)
     guard = guard_for_target(store, tgt)
     auth_profile = guard.auth.profile
     profile = profile or auth_profile
     if PROFILE_ORDER[profile] > PROFILE_ORDER[auth_profile]:
         raise ScopeError(f"Requested profile {profile!r} exceeds authorised profile {auth_profile!r}")
-    params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or [], "enrich": enrich}
+    params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or [], "enrich": enrich,
+              "crawl": crawl or {}, "auth": auth_cfg.public() if auth_cfg else None}   # credentials are NEVER stored: only account labels
 
     resumed = scan_id is not None
     with store.session() as s:
@@ -79,7 +81,7 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
             s.add(scan)
         s.commit()
         scan_id = scan.id
-    store.audit("scan_started" if not resumed else "scan_resumed", f"{tgt.url} profile={profile}", scan_id)
+    store.audit("scan_started" if not resumed else "scan_resumed", f"{tgt.url} profile={profile}" + (f" authenticated accounts={[a.label for a in auth_cfg.accounts]}" if auth_cfg else ""), scan_id)
     note = progress or (lambda *_: None)
     mon = ResourceMonitor()
 
@@ -100,7 +102,7 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
         else:
             note("aegis-web", "running")
             t0 = time.time()
-            wa = await WebAuditor(guard, tgt.url, profile).run()
+            wa = await WebAuditor(guard, tgt.url, profile, crawl=crawl, auth_cfg=auth_cfg).run()
             web_checks = [c.__dict__ for c in wa.checks]
             assets += wa.assets
             all_findings += wa.findings
@@ -234,4 +236,5 @@ async def resume_scan(store: Store, scan_id: str) -> str:
         return scan_id
     params = json.loads(sc.params_json or "{}")
     return await run_scan(store, sc.target_id, profile=sc.profile, repo=params.get("repo"), tools=params.get("tools"),
-                          max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id, enrich=params.get("enrich", True))
+                          max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id, enrich=params.get("enrich", True),
+                          crawl=params.get("crawl"))   # credentials are not stored, so a resumed scan cannot be authenticated

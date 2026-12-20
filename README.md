@@ -89,3 +89,8 @@ docs/             ARCHITECTURE, CAPABILITY_MATRIX (generated), GAP_ANALYSIS, COS
 
 Only scan systems you own or have written permission to test. AEGIS refuses to start without an authorisation record, enforces
 host scope on every request and every redirect, and blocks private IPs unless explicitly allowed. That does not replace a contract.
+
+## Crawling and signed-in testing
+
+`aegis scan URL ... --crawl-pages 300 --crawl-depth 5` follows links inside the authorised scope (GET only, never logout/delete/pay links).
+`aegis scan URL ... --account user:alice --account admin:bob --accounts-authorised` logs in once per client-supplied test account (passwords from env `AEGIS_PASS_USER`, `AEGIS_PASS_ADMIN` or a hidden prompt; never on the command line), crawls as each user, and tests session handling and access control between them. Credentials are held in memory only and are scrubbed from every stored result. See `docs/SETUP_GUIDE.md`.

@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, SecretStr
 
 from . import report
 from .db import Store
@@ -37,6 +37,14 @@ def auth(c: HTTPAuthorizationCredentials | None = Depends(bearer)):
         raise HTTPException(401, "Invalid or missing token")
 
 
+class AccountReq(BaseModel):
+    label: str = "user"
+    username: str = ""
+    password: SecretStr = SecretStr("")
+    cookie: SecretStr = SecretStr("")
+    bearer: SecretStr = SecretStr("")
+
+
 class ScanReq(BaseModel):
     url: str
     authorised_by: str
@@ -51,6 +59,13 @@ class ScanReq(BaseModel):
     tools: list[str] | None = None
     advanced_approved: bool = False
     offline: bool = False
+    crawl: bool = True
+    max_pages: int = Field(150, ge=1, le=1000)
+    max_depth: int = Field(4, ge=0, le=10)
+    accounts: list[AccountReq] = Field(default_factory=list, max_length=4)
+    accounts_authorised: bool = False       # operator confirms the client supplied these accounts for testing
+    login_url: str = ""
+    login_mode: str = "form"
 
 
 @app.middleware("http")
@@ -82,6 +97,18 @@ def tools():
 @app.post("/api/scans", dependencies=[Depends(auth)])
 async def start(req: ScanReq):
     from urllib.parse import urlparse
+    auth_cfg = None
+    if req.accounts:
+        if not req.accounts_authorised:
+            raise HTTPException(400, "Confirm that the client supplied these test accounts for this assessment (accounts_authorised).")
+        if req.profile == "passive":
+            raise HTTPException(400, "Signed-in testing needs profile active_safe or advanced.")
+        if req.login_mode not in ("form", "json"):
+            raise HTTPException(400, "login_mode must be 'form' or 'json'")
+        from .modules.auth import Account, AuthConfig
+        auth_cfg = AuthConfig([Account(a.label.strip()[:30] or f"user{i + 1}", a.username, a.password.get_secret_value(), a.cookie.get_secret_value(), a.bearer.get_secret_value())
+                               for i, a in enumerate(req.accounts)], req.login_url, req.login_mode)
+        store.audit("auth_accounts_declared", f"{req.url} labels={[a.label for a in auth_cfg.accounts]} (credentials held in memory only)")
     try:
         scope = Scope(include_hosts=req.include or [urlparse(req.url).hostname], exclude_hosts=req.exclude_hosts,
                       exclude_paths=req.exclude_paths, max_rps=req.max_rps)
@@ -96,7 +123,8 @@ async def start(req: ScanReq):
 
     async def job():
         try:
-            holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, enrich=not req.offline, progress=note)
+            holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, enrich=not req.offline, progress=note,
+                                       crawl={"enabled": req.crawl, "max_pages": req.max_pages, "max_depth": req.max_depth}, auth_cfg=auth_cfg)
         except Exception as e:
             PROGRESS.setdefault(tid, []).append({"t": time.time(), "tool": "pipeline", "msg": f"FAILED: {e}"})
     task = asyncio.create_task(job())

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import asyncio
 import json
 import sys
@@ -35,13 +36,34 @@ def cmd_scan(a):
                   allow_private_ips=a.allow_private)
     auth = Authorisation(authorised_by=a.authorised_by, statement=a.statement, expires_at=time.time() + a.days * 86400,
                          profile=a.profile, advanced_approved=a.approve_advanced)
+    auth_cfg = None
+    if a.account:
+        import getpass, os
+        from .modules.auth import Account, AuthConfig
+        if not a.accounts_authorised:
+            print("REFUSED: --accounts-authorised is required: confirm the client supplied these test accounts for this assessment.", file=sys.stderr); return 2
+        if a.profile == "passive":
+            print("REFUSED: signed-in testing needs --profile active_safe or advanced.", file=sys.stderr); return 2
+        accts = []
+        for spec in a.account:
+            label, _, user = spec.partition(":")
+            key = re.sub(r"\W", "_", label.upper())
+            pw = os.environ.get(f"AEGIS_PASS_{key}", "")
+            ck = os.environ.get(f"AEGIS_COOKIE_{key}", "")
+            if not (pw or ck):
+                if not sys.stdin.isatty():
+                    print(f"REFUSED: set env AEGIS_PASS_{key} (or AEGIS_COOKIE_{key}) for account '{label}'. Passwords are never taken from the command line.", file=sys.stderr); return 2
+                pw = getpass.getpass(f"Password for test account '{label}' ({user}): ")
+            accts.append(Account(label, user, pw, ck))
+        auth_cfg = AuthConfig(accts, a.login_url or "", a.login_mode)
     try:
         tid = register_target(store, a.url, scope, auth, a.project)
     except ScopeError as e:
         print(f"REFUSED: {e}", file=sys.stderr); return 2
     sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None,
                                max_parallel=a.parallel, enrich=not a.offline,
-                               progress=lambda t, m: print(f"[{t}] {m}", flush=True)))
+                               progress=lambda t, m: print(f"[{t}] {m}", flush=True),
+                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth}, auth_cfg=auth_cfg))
     out = a.out or f"aegis_{sid}.html"
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
     open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
@@ -139,7 +161,13 @@ def main(argv=None):
     s.add_argument("--repo", help="Path to client source code for SAST/secrets/dependency scans")
     s.add_argument("--allow-private", action="store_true", help="Allow private/loopback IP targets (lab or internal client networks only)")
     s.add_argument("--tools"); s.add_argument("--project", default="default"); s.add_argument("--out")
-    s.add_argument("--offline", action="store_true", help="Skip KEV/EPSS lookups"); s.set_defaults(f=cmd_scan)
+    s.add_argument("--offline", action="store_true", help="Skip KEV/EPSS lookups")
+    s.add_argument("--no-crawl", action="store_true", help="Do not follow links (home page + known paths only)")
+    s.add_argument("--crawl-pages", type=int, default=150, help="Max pages per crawl (default 150)"); s.add_argument("--crawl-depth", type=int, default=4)
+    s.add_argument("--account", action="append", metavar="LABEL:USERNAME", help="Client-supplied TEST account, e.g. user:alice or admin:bob. Password from env AEGIS_PASS_<LABEL> or a prompt. Repeat for several roles.")
+    s.add_argument("--accounts-authorised", action="store_true", help="Confirm the client supplied these accounts for testing")
+    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json"], default="form")
+    s.set_defaults(f=cmd_scan)
     r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")
     r.add_argument("--previous", help="Earlier scan id to compare against"); r.add_argument("--out"); r.set_defaults(f=cmd_report)
     rs = sp.add_parser("resume"); rs.add_argument("scan_id"); rs.set_defaults(f=cmd_resume)

@@ -123,8 +123,13 @@ class CheckRecord:
 
 
 class WebAuditor:
-    def __init__(self, guard: ScopeGuard, base_url: str, profile: str = "passive"):
+    def __init__(self, guard: ScopeGuard, base_url: str, profile: str = "passive", crawl: dict | None = None, auth_cfg=None):
         self.g, self.base, self.profile = guard, base_url.rstrip("/"), profile
+        self.crawl_opts = {"enabled": True, "max_pages": 150, "max_depth": 4, "max_seconds": 420, **(crawl or {})}
+        self.auth_cfg = auth_cfg                  # in-memory only: never stored, never printed
+        self.details: dict[str, str] = {}
+        self.crawl_res = None
+        self._auth: dict = {}                     # label -> (Session, CrawlResult)
         self.host = urlparse(base_url).hostname or ""
         self.findings: list[Finding] = []
         self.assets: list[dict] = []
@@ -147,11 +152,12 @@ class WebAuditor:
 
     async def get(self, url: str, method="GET", max_redirects=5, **kw) -> httpx.Response | None:
         """Scope-checked request that validates every redirect hop."""
+        client = kw.pop("client", None) or self.client
         for _ in range(max_redirects + 1):
             self.g.check_url(url)
             await self.g.throttle()
             try:
-                r = await self.client.request(method, url, follow_redirects=False, **kw)
+                r = await client.request(method, url, follow_redirects=False, **kw)
             except httpx.HTTPError:
                 return None
             if r.is_redirect and r.headers.get("location"):
@@ -175,6 +181,7 @@ class WebAuditor:
         try:
             await fn()
             rec.status = "executed"
+            rec.detail = self.details.pop(cid, "")
         except ScopeError as e:
             rec.status, rec.detail = "error", f"scope: {e}"
         except Exception as e:
@@ -204,6 +211,7 @@ class WebAuditor:
                 ("html", "frontend", "passive", self.check_html),
                 ("js", "frontend", "passive", self.check_js),
                 ("dns-email", "dns-email", "passive", self.check_dns),
+                ("crawl", "crawl", "active_safe", self.check_crawl),
                 ("cors", "cors", "active_safe", self.check_cors),
                 ("exposed-files", "exposed-files", "active_safe", self.check_exposed),
                 ("http-methods", "http-methods", "active_safe", self.check_methods),
@@ -216,9 +224,117 @@ class WebAuditor:
                 ("ratelimit-burst", "rate-limiting", "advanced", self.check_ratelimit_burst),
                 ("ratelimit-login", "rate-limiting", "advanced", self.check_ratelimit_login),
             ]
-            for cid, cat, prof, fn in steps:
-                await self._run_check(cid, cat, prof, fn)
+            if self.auth_cfg and self.auth_cfg.accounts:
+                steps.append(("authenticated", "authenticated", "active_safe", self.check_auth))
+            else:
+                self.checks.append(CheckRecord("authenticated", "authenticated", "skipped", "no test account supplied: only what a visitor can reach was assessed"))
+            steps.append(("param-probes", "injection", "advanced", self.check_probes))
+            try:
+                for cid, cat, prof, fn in steps:
+                    await self._run_check(cid, cat, prof, fn)
+                await self._finish_auth()
+            finally:
+                for sess, _ in self._auth.values():
+                    if sess.client:
+                        await sess.client.aclose()
+            self._scrub()
+            seen_ids, uniq = set(), []
+            for f in self.findings:                     # same rule + asset + URL seen by several sessions = one finding
+                if f.id not in seen_ids:
+                    seen_ids.add(f.id)
+                    uniq.append(f)
+            self.findings = uniq
         return self
+
+    def _scrub(self):
+        """Last line of defence: no credential or session token may appear in anything that is stored."""
+        if not self.auth_cfg:
+            return
+        sec = self.auth_cfg.secrets() + [s.token for s, _ in self._auth.values() if s.token]
+        from .auth import scrub
+        for f in self.findings:
+            for k in ("title", "evidence", "description", "url", "impact", "remediation"):
+                setattr(f, k, scrub(getattr(f, k) or "", sec))
+        for c in self.checks:
+            c.detail = scrub(c.detail, sec)
+        for a in self.assets:
+            for k, v in list(a.items()):
+                if isinstance(v, str):
+                    a[k] = scrub(v, sec)
+
+    # ----- crawl / authenticated / probes -----------------------------------
+    async def check_crawl(self):
+        from . import crawler
+        o = self.crawl_opts
+        if not o["enabled"]:
+            self.details["crawl"] = "disabled by the operator: only the home page, its scripts and the known-path lists were assessed"
+            return
+        res = await crawler.crawl(self, self.client, [self.base + "/"], "anonymous", o["max_pages"], o["max_depth"], o["max_seconds"])
+        self.crawl_res = res
+        self.findings += crawler.analyse(self, res)
+        self.findings += await crawler.scan_scripts(self, self.client, res)
+        self.details["crawl"] = res.summary()
+        self._crawl_assets(res, "anonymous")
+
+    def _crawl_assets(self, res, label):
+        self.assets.append({"type": "crawl_summary", "value": label, "pages": len(res.pages), "forms": len(res.forms), "limit": res.limit_hit,
+                            "skipped": dict(res.skipped), "out_of_scope_hosts": sorted(res.external)[:30], "detail": res.summary()})
+        for u, i in list(res.pages.items())[:400]:
+            self.assets.append({"type": "page", "value": u, "status": i["status"], "title": i.get("title", ""), "as": label})
+
+    async def check_auth(self):
+        from . import crawler, auth
+        cfg, o = self.auth_cfg, self.crawl_opts
+        anon = self.crawl_res or crawler.CrawlResult()
+        seen_labels = set()
+        for n, acct in enumerate(cfg.accounts):
+            if acct.label in seen_labels:
+                acct.label = f"{acct.label}-{n + 1}"
+            seen_labels.add(acct.label)
+            s = await auth.login(self, cfg, acct, anon.forms)
+            self.assets.append({"type": "auth_session", "value": acct.label, "ok": s.ok, "detail": s.detail})
+            if not s.ok:
+                self.add(title=f"Authenticated testing NOT performed for account '{acct.label}'", category="coverage", severity="info", url=s.login_page or self.base + "/",
+                         evidence=s.detail, confidence="high", verification=INFO, rule_id=f"auth:not-performed:{acct.label}",
+                         description="No result below should be read as 'the logged-in part of the site is fine' - it was not assessed.",
+                         remediation="Check the username/password, give the login page address, or supply a session cookie, then re-run.")
+                if s.client:
+                    await s.client.aclose()
+                continue
+            self.findings += auth.cookie_findings(self, s)
+            res = await crawler.crawl(self, s.client, [s.landing, self.base + "/"], f"logged in as {acct.label}", o["max_pages"], o["max_depth"], o["max_seconds"], extra_seed_sources=False)
+            self.findings += crawler.analyse(self, res, authenticated=True)
+            self.findings += await crawler.scan_scripts(self, s.client, res)
+            self.findings += auth.cache_findings(self, res)
+            self._auth[acct.label] = (s, res)
+            self._crawl_assets(res, f"logged in as {acct.label}")
+            self.details["authenticated"] = (self.details.get("authenticated", "") + f"[{acct.label}] {s.detail} | {res.summary()}  ").strip()
+        for label, (s, res) in self._auth.items():
+            self.findings += await auth.anonymous_exposure(self, anon, res, label)
+        if len(self._auth) >= 2:
+            self.findings += await auth.cross_account(self, {k: v[0] for k, v in self._auth.items()}, {k: v[1] for k, v in self._auth.items()})
+        elif len(self._auth) == 1:
+            self.details["authenticated"] += " Only one working account: access-control comparison between users/roles NOT performed (needs two accounts, e.g. user and admin)."
+        if not self._auth:
+            self.details["authenticated"] = self.details.get("authenticated", "") + " No account could be logged in, so nothing behind the login was assessed."
+
+    async def check_probes(self):
+        from . import probes
+        sources = [("anonymous", self.client, self.crawl_res)] if self.crawl_res else []
+        sources += [(f"logged in as {k}", s.client, r) for k, (s, r) in self._auth.items()]
+        n = 0
+        for label, cl, res in sources:
+            fs = await probes.run(self, cl, res, label)
+            self.findings += fs
+            n += len(probes.targets(res))
+        self.details["param-probes"] = f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test"
+
+    async def _finish_auth(self):
+        """Run last: logging out ends the test account's session."""
+        from . import auth
+        for label, (s, res) in self._auth.items():
+            protected = next((u for u in res.pages if self.crawl_res is None or u not in self.crawl_res.pages), s.landing)
+            self.findings += await auth.logout_check(self, s, protected)
 
     def _tech(self) -> list[str]:
         h, t = self.home.headers, self.home_text

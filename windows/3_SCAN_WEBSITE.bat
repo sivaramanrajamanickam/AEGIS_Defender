@@ -26,16 +26,40 @@ if not defined PROF (
 if not defined PROF set "PROF=active_safe"
 set "EXTRA="
 if /i "%PROF%"=="advanced" set "EXTRA=--approve-advanced"
+set "ACCT="
+if not defined AEGIS_NONINTERACTIVE if /i not "%PROF%"=="passive" call :ask_accounts
 set "OUT=%USERPROFILE%\Documents\AEGIS_reports"
 if not exist "%OUT%" mkdir "%OUT%"
 for /f %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmm"') do set "STAMP=%%T"
 set "REPORT=%OUT%\scan_%STAMP%.html"
 set /p AEGIS_TOKEN=<".aegis_token"
-".venv\Scripts\aegis.exe" scan "%URL%" --authorised-by "%BY%" --statement "%REF%" --profile %PROF% %EXTRA% --out "%REPORT%"
+".venv\Scripts\aegis.exe" scan "%URL%" --authorised-by "%BY%" --statement "%REF%" --profile %PROF% %EXTRA% %ACCT% --out "%REPORT%"
 if errorlevel 1 ( echo. & echo  The scan did not complete. See messages above. & if not defined AEGIS_NONINTERACTIVE pause & exit /b 1 )
 echo.
 echo  Report saved: %REPORT%
 echo  Tip: for the click-through Fix list with copy-paste solutions, run 2_START_DASHBOARD.bat
 if not defined AEGIS_NONINTERACTIVE start "" "%REPORT%"
 if not defined AEGIS_NONINTERACTIVE pause
+exit /b 0
+
+:ask_accounts
+echo.
+set "HAVE="
+set /p HAVE="  Did the client give you TEST login accounts? Type y to add them (Enter to skip): "
+if /i not "%HAVE%"=="y" exit /b 0
+echo.
+echo   AEGIS will log in once per account and browse the site as that user.
+echo   You will be asked for each password: typing is hidden and nothing is saved.
+echo   Two roles (for example user and admin) let AEGIS test whether one can reach the other's pages.
+set "L1=" & set "U1=" & set "L2=" & set "U2=" & set "LU="
+set /p L1="  Account 1 role label (e.g. user): "
+set /p U1="  Account 1 username or email: "
+if not defined U1 exit /b 0
+if not defined L1 set "L1=user"
+set ACCT=--account "%L1%:%U1%" --accounts-authorised
+set /p L2="  Account 2 role label (Enter to skip, e.g. admin): "
+if defined L2 set /p U2="  Account 2 username or email: "
+if defined U2 set ACCT=%ACCT% --account "%L2%:%U2%"
+set /p LU="  Login page address (Enter = let AEGIS find it): "
+if defined LU set ACCT=%ACCT% --login-url "%LU%"
 exit /b 0

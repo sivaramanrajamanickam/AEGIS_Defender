@@ -20,7 +20,7 @@ def test_end_to_end_and_reports(store, weak_url):
     assert ex["nmap"].status in ("unavailable", "ok", "failed")
     cov = json.loads(store.get_scan(sid).coverage_json)
     rows = {r["id"]: r for r in cov["rows"]}
-    assert rows["headers"]["status"] == "tested" and rows["authz"]["status"] == "not_assessed"
+    assert rows["headers"]["status"] == "tested" and rows["authz"]["status"] == "not_run"   # no test account was supplied
     assert rows["sast"]["status"] == "not_run"
     html = report.html_report(store, sid)
     assert "Assessment coverage and limitations" in html and "does not state that the site is secure" in html

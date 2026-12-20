@@ -34,6 +34,22 @@ Written for Windows 10/11 (your ThinkPad). Linux/macOS notes are at the end. Not
 
 **One-click alternative:** double-click `windows\3_SCAN_WEBSITE.bat`, answer 3 questions, and it opens an HTML report from `Documents\AEGIS_reports`.
 
+### Scanning the whole site, and signed-in as a user
+
+**Crawling (on by default).** AEGIS follows the links on the site, page after page, and runs its checks on what it finds: error messages, exposed secrets, malware indicators, forms without CSRF tokens, directory listings. It also reads `robots.txt` and `sitemap.xml` for pages nobody links to. Defaults: 150 pages, 4 links deep, 7 minutes per crawl. The report states which limit stopped it, so you know if there is more. Sub-sites on other hosts (for example `shop.client.com`) are crawled only if they are in scope: add them under "Extra in-scope hosts" (`*.client.com`).
+The crawler only does GET requests. It never presses logout, delete, cancel, checkout or pay links, and it never submits a form.
+
+**Test accounts (optional, strongly recommended).** Ask the client for **test accounts**, ideally two with different roles (for example an ordinary user and an admin).
+1. In `3_SCAN_WEBSITE.bat` answer `y` to "Did the client give you TEST login accounts?" (or fill in the "Test accounts" box in the dashboard).
+2. AEGIS logs in **once** per account (no retries, so nothing gets locked out) and crawls the site as that user.
+3. It then checks: session cookie flags, session fixation, whether the session survives logout, whether pages meant for logged-in users are open to anyone, and whether one account can open pages that only the other account was shown (other people's records, admin pages).
+4. If the site uses single sign-on or two-step login, log in yourself in a browser with the client's test account, copy the session cookie, and paste it in the "session cookie" box instead.
+Passwords stay in memory for that scan only. They are never saved, never in reports, never in the audit log. Use the client's test accounts, never a real customer's.
+
+**Advanced depth** also sends harmless test values to the parameters it found (a quote character, a marker string, an external address) to see whether the page reflects input un-encoded, prints a database error, or redirects anywhere. GET requests only; nothing is written to the site. It needs the approval tick box.
+
+What this does **not** do: it does not click buttons, fill forms, upload files, test checkout or other business logic, or find pages that only appear through JavaScript. Those need a human tester. The coverage table in each report says so.
+
 ### Reading the Fix list
 - **Fix these first** - the top items, ordered by real risk (severity x how certain AEGIS is x whether attackers are exploiting it now).
 - Each finding expands to: *what it is* in plain words, *why it matters*, *who fixes it*, *how long*, numbered *steps*, copy-paste **snippets** for your stack (pick Nginx/Apache/IIS/Node/PHP/WordPress/Cloudflare at the top), and *how to check it's fixed*.
