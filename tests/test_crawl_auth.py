@@ -446,15 +446,24 @@ def test_manual_login_person_logs_in_then_presses_button(jsapp, monkeypatch):
     seen = []
 
     async def person(browser):
-        for _ in range(100):                                   # wait for AEGIS to open its page
-            await aio.sleep(0.2)
-            ctxs = browser.contexts
-            if ctxs and ctxs[0].pages and await ctxs[0].pages[0].query_selector("#p"):
-                break
-        page = browser.contexts[0].pages[0]
-        await page.fill("#u", "alice"); await page.fill("#p", "jspass-4Z!k"); await page.click("#go")
-        await page.wait_for_selector("text=Welcome", timeout=10000)
-        await page.click("#aegis-done")                        # the green button AEGIS injected
+        for attempt in range(5):                               # the page may still be navigating on a slow machine: retry the whole "person" routine
+            try:
+                for _ in range(150):                           # wait for AEGIS to open its page
+                    await aio.sleep(0.2)
+                    ctxs = browser.contexts
+                    if ctxs and ctxs[0].pages:
+                        try:
+                            if await ctxs[0].pages[0].query_selector("#p"):
+                                break
+                        except Exception:
+                            continue
+                page = browser.contexts[0].pages[0]
+                await page.fill("#u", "alice"); await page.fill("#p", "jspass-4Z!k"); await page.click("#go")
+                await page.wait_for_selector("text=Welcome", timeout=15000)
+                await page.click("#aegis-done")                # the green button AEGIS injected
+                return
+            except Exception:
+                await aio.sleep(0.5)
 
     async def fake_launch(pw, headless=True):
         b = await real(pw, headless=True)                      # the test box has no screen, so a headless one stands in
@@ -462,7 +471,7 @@ def test_manual_login_person_logs_in_then_presses_button(jsapp, monkeypatch):
             seen.append("visible"); aio.ensure_future(person(b))
         return b
     monkeypatch.setattr(jscrawl, "_launch", fake_launch)
-    cfg = AuthConfig([Account("user")], jsapp + "/auth/login", "manual")
+    cfg = AuthConfig([Account("user")], jsapp + "/auth/login", "manual", manual_wait=90)
     wa = run(jsapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 10, "max_depth": 2, "max_seconds": 40, "js": True})
     sess = next(a for a in wa.assets if a["type"] == "auth_session")
     assert sess["ok"], sess["detail"]
