@@ -152,6 +152,9 @@ def main(kind, base):
     for c in wa.checks:
         print(f"  {c.status:9} {c.id:18} {str(c.detail)[:230]}")
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    for a in wa.assets:
+        if a["type"] == "auth_session":
+            print(f"  LOGIN [{a['value']}] ok={a['ok']}: {str(a['detail'])[:400]}")
     print("\nFINDINGS (severity / verification / rule / title):")
     for f in sorted(wa.findings, key=lambda f: (order.get(f.severity, 5), f.rule_id)):
         print(f"  {f.severity:8} {str(f.verification):13} {f.rule_id[:60]:60} {f.title[:110]}")
