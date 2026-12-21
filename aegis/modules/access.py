@@ -325,6 +325,8 @@ async def openapi_discover(aud, label: str, s, res) -> list[Finding]:
             if "get" in ops and "{" in pth and len(getattr(res, "path_templates", ())) < 20:
                 res.path_templates.add(aud.base + re.sub(r"\{[^}]+\}", "{}", pth, count=1) if pth.count("{") == 1 else "")
             url = aud.base + re.sub(r"\{[^}]+\}", "1", pth)
+            if crawler.UNSAFE_URL.search(url):                  # e.g. GET /createdb or /reset: described as a GET but it changes data - never call it
+                continue
             if "get" in ops and url not in res.api_urls and len(res.api_urls) < 200:
                 res.api_urls.add(url)
                 added += 1

@@ -90,8 +90,8 @@ jobs:
           for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5013/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
       - name: Raw evidence (own throw-away container)
         run: |
-          for p in /graphiql /graphql /; do echo "=== $p"; curl -s -D - http://127.0.0.1:5013$p | head -c 500 | head -12; echo; done
-          curl -s -I -H 'Origin: https://evil.example' http://127.0.0.1:5013/graphql | grep -i access-control
+          for p in /graphiql /graphql; do echo "=== $p (browser Accept header)"; curl -s -D - -H "Accept: text/html" http://127.0.0.1:5013$p | head -c 600 | head -14; echo; done
+          curl -s -I -H 'Origin: https://evil.example' http://127.0.0.1:5013/graphql | grep -i access-control || true
       - run: python -m bench.run_bench dvga http://127.0.0.1:5013
       - if: failure()
         run: docker logs --tail 40 $(docker ps -aq | head -1)

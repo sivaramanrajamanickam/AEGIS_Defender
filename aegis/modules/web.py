@@ -888,7 +888,7 @@ class WebAuditor:
 
     async def check_graphql(self):
         for p in ("/graphiql", "/graphql/playground", "/playground", "/altair", "/voyager", "/graphql/console"):
-            r = await self.get(self.base + p)
+            r = await self.get(self.base + p, headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
             if r and r.status_code == 200 and re.search(r"(?i)graphiql|graphql playground|altair graphql|graphql-voyager", r.text[:200_000]):
                 self.add(title=f"GraphQL IDE is publicly reachable at {p}", category="api", severity="low", url=self.base + p,
                          evidence="The page loads an interactive GraphQL query tool for anyone.", confidence="high", verification=CONF, cwe=["CWE-200"], rule_id=f"graphql:ide:{p}",
