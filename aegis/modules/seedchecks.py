@@ -330,3 +330,102 @@ async def known_cves(aud, client, res) -> list[Finding]:
             out.append(_mk(aud, name + f" ({cve})", sev, host + pth, f"cve:{cve}", f"GET {pth} -> HTTP {r.status_code} (the file exists and is executable by the web server; nothing was sent to it).",
                            conf="medium", ver=LIKELY, cwe=["CWE-94"], cat="vulnerable-component", impact="Old PHPUnit versions run any PHP code sent to this file: full takeover.", fix="Delete the vendor/phpunit folder from production (install dev dependencies only on developer machines) or block /vendor in the web server."))
     return out
+
+
+# ---- generic content discovery (unlinked files and handlers) ----
+BACKUP_NAMES = ["backup.bak", "backup.zip", "backup.sql", "db.sql", "dump.sql", "database.sql", "config.php.bak", "config.bak", ".env", ".env.bak", ".git/HEAD", "web.config.bak", "settings.py.bak", "application.properties", "config.json"]
+BACKUP_SUFFIXES = [".bak", ".backup", ".old", ".orig", "~", ".save", ".swp"]
+HANDLER_HINTS = {  # unlinked handler names -> the parameter names such handlers usually take (tested only if the page answers)
+    "redirect": ["url", "to", "next", "return"], "redirect.php": ["url", "to", "next"], "go": ["url", "to"], "out": ["url"], "goto": ["url"], "link": ["url"],
+    "xml": ["xml", "data"], "xml.php": ["xml", "data"], "download": ["file", "path", "name"], "view": ["file", "page"], "fetch": ["url"], "proxy": ["url"], "preview": ["url", "template"],
+    "debug": ["id"], "debug_info": ["id"], "export": ["id", "file", "format"], "import": ["url", "file"], "api/debug_info.php": ["id"], "api/export_file.php": ["file", "path", "name"],
+    "api/download_attachment.php": ["file", "path", "id"], "api/import_feed.php": ["url", "feed"], "api/export_project.php": ["id", "format"],
+}
+SIG_BACKUP = re.compile(r"(?i)<\?php|password|passwd|secret|api[_-]?key|db_|DROP TABLE|CREATE TABLE|INSERT INTO|^ref: refs/|\[core\]|PK\x03\x04")
+
+
+async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
+    """Look for unlinked leftovers next to what the crawl already saw: backup copies of known pages (page.php.bak / .backup / ~), common backup/config names in the site root and
+    in each seeded directory, and well-known handler names (redirect, download, debug, import...). A hit needs a 200 that differs from the site's soft-404 answer and, for
+    backups, content that looks like code/credentials/SQL. Handlers that answer get their usual parameter names registered so the normal probes test them."""
+    out: list[Finding] = []
+    base = aud.base
+    pages = sorted({u.split("?")[0] for u in res.pages})
+    dirs = {"/"}
+    for u in list(res.pages) + [k for k in res.params]:
+        p = urlparse(u).path
+        parts = [x for x in p.split("/") if x][:-1]
+        for i in range(1, min(len(parts), 3) + 1):
+            dirs.add("/" + "/".join(parts[:i]) + "/")
+    cands: list[str] = []
+    for d in sorted(dirs)[:8]:
+        cands += [d + n for n in BACKUP_NAMES]
+    for k in pages[:40]:
+        p = urlparse(k).path
+        if re.search(r"\.(php|asp|aspx|jsp|py|rb|cfg|conf|ini|json)$", p, re.I):
+            cands += [p + s for s in BACKUP_SUFFIXES]
+    handler_paths = []
+    for d in sorted(dirs)[:3]:
+        for h in HANDLER_HINTS:
+            if "/" in h and d != "/":
+                continue
+            for ext in ([""] if "." in h else ["", ".php"]):
+                handler_paths.append(d + h + ext)
+    try:
+        rnd = await aud.get(base + "/aeg-" + secrets.token_hex(4) + "-nope", client=client)
+        soft = (rnd.status_code, len(rnd.content)) if rnd is not None else (404, 0)
+    except ScopeError:
+        raise
+    except Exception:
+        soft = (404, 0)
+
+    def is_soft(r) -> bool:
+        return r is None or r.status_code != 200 or (soft[0] == 200 and abs(len(r.content) - soft[1]) < 30)
+
+    sem = asyncio.Semaphore(6)
+
+    async def chk_backup(path):
+        async with sem:
+            try:
+                r = await aud.get(base + path, client=client)
+            except ScopeError:
+                return
+            except Exception:
+                return
+        if is_soft(r) or not r.content:
+            return
+        ct = r.headers.get("content-type", "")
+        head = r.content[:4000].decode("latin-1", "replace")
+        if "text/html" in ct and path.endswith((".bak", "~", ".sql", ".env", ".old", ".orig", ".backup")) and "<html" in head.lower()[:300]:
+            return
+        if not SIG_BACKUP.search(head) and not path.endswith(".zip"):
+            return
+        if path.endswith(".zip") and not head.startswith("PK"):
+            return
+        out.append(Finding(title=f"Leftover or backup file reachable: {path}", category="exposed-files", severity="high", asset=aud.host, source="aegis-discover", url=base + path,
+                           rule_id=f"exposed:{path}", confidence="high", verification=V.CONFIRMED, cwe=["CWE-530"],
+                           evidence=f"GET {path} -> 200, {len(r.content)} bytes, content looks like code, credentials or SQL (values not shown). The site's own not-found answer differs.",
+                           impact="Source code, credentials or database content can be downloaded by anyone.",
+                           remediation="Delete backup/old copies from the web root, deny these extensions at the web server, and rotate any secret they contained."))
+
+    async def chk_handler(path):
+        async with sem:
+            try:
+                r = await aud.get(base + path, client=client)
+            except ScopeError:
+                return
+            except Exception:
+                return
+        if r is None or r.status_code in (404, 405, 501) or (r.status_code == 200 and soft[0] == 200 and abs(len(r.content) - soft[1]) < 30):
+            return
+        if r.status_code >= 500:
+            return
+        key = path.lstrip("/")
+        names = HANDLER_HINTS.get(key) or HANDLER_HINTS.get(key.rsplit(".", 1)[0]) or HANDLER_HINTS.get(key.split("/")[-1], [])
+        if names:
+            res.pages.setdefault(base + path, {"status": r.status_code, "depth": 1, "ctype": r.headers.get("content-type", ""), "title": "", "size": len(r.content), "hash": ""})
+            for nm in names:
+                res.params[base + path].add(nm)
+
+    await asyncio.gather(*(chk_backup(p) for p in dict.fromkeys(cands)), *(chk_handler(p) for p in dict.fromkeys(handler_paths)))
+    return out

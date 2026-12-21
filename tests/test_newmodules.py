@@ -105,3 +105,44 @@ def test_dangling_dns(monkeypatch):
 def test_guessed_bucket_names_are_opt_in():
     g = make_guard()
     assert g.scope.probe_cloud_names is False
+
+
+def test_discover_paths_finds_backup_and_redirect_handler():
+    import asyncio
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from aegis.modules.web import WebAuditor
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path == "/":
+                code, body = 200, b'<a href="/p.php">x</a>'
+            elif self.path == "/p.php":
+                code, body = 200, b"page"
+            elif self.path == "/p.php.backup":
+                code, body = 200, b"<?php $password='x'; ?>"
+            elif self.path.startswith("/redirect.php"):
+                code, body = (302, b"") if "url=" in self.path else (400, b"missing")
+            else:
+                code, body = 404, b"nope"
+            self.send_response(code)
+            if code == 302:
+                self.send_header("Location", self.path.split("url=")[1])
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_port}"
+        from tests.test_crawl_auth import guard
+        wa = asyncio.run(WebAuditor(guard("advanced"), base, "advanced", crawl={"enabled": True, "max_pages": 5, "max_depth": 1, "max_seconds": 30}).run())
+        ids = [f.rule_id for f in wa.findings]
+        assert "exposed:/p.php.backup" in ids, (list(wa.crawl_res.pages), [(c.id, c.status, str(c.detail)[:200]) for c in wa.checks if c.id=="param-probes"])
+    finally:
+        srv.shutdown()

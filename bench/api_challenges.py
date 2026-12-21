@@ -29,7 +29,7 @@ CH = {
     "http-trace-track-enabled": ([], r"methods:trace"),
     "rate-limit-missing": ([P("/login", "username", "password"), P("/reset-password", "email"), P("/verify-otp", "code")], r"ratelimit:login"),
     "graphql-misconfigurations": ([], r"graphql:"),
-    "http-weak-security-headers": ([G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")], r"hdr:(csp-unsafe-inline|referrer-policy-unsafe|hsts-short|permissions-policy-missing)"),
+    "http-weak-security-headers": ([G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")], r"hdr:(csp-unsafe-inline|referrer-policy-unsafe|hsts-short|permissions-policy-missing):/(csp-unsafe-inline|hsts-short-max-age|permissions-policy-missing|referrer-policy-unsafe-url)"),
     "verbose-errors-version-disclosure": ([G("/users"), G("/users/abc")], r"generator|stack|verbose|version|trace"),
     "response-sensitive-data-exposure": ([G("/users/1"), G("/config")], r"api:sensitive|sensitive"),
     "exposed-files-base-path": ([G("/api/v1/items")], r"exposed:.*(\.env|\.bak|actuator|heapdump)|dirlist"),
@@ -87,7 +87,7 @@ def main(root, names):
         tp = isinstance(v, dict) and v["hit"]
         fp = isinstance(f, dict) and f["hit"]
         tn = isinstance(f, dict) and not f["hit"]
-        print(f"  {name:38} vulnerable: {'FOUND ' if tp else 'missed' if isinstance(v, dict) else v}  fixed: {'FALSE ALARM' if fp else 'clean' if tn else f}  {(v or {}).get('rules', '') if isinstance(v, dict) else ''}")
+        print(f"  {name:38} vulnerable: {'FOUND ' if tp else 'missed' if isinstance(v, dict) else v}  fixed: {'FALSE ALARM' if fp else 'clean' if tn else f}  {(f if fp else v).get('rules', '') if isinstance(f if fp else v, dict) else ''}")
     tp = sum(1 for r in results.values() if isinstance(r.get("vulnerable"), dict) and r["vulnerable"]["hit"])
     fn = sum(1 for r in results.values() if isinstance(r.get("vulnerable"), dict) and not r["vulnerable"]["hit"])
     fp = sum(1 for r in results.values() if isinstance(r.get("fixed"), dict) and r["fixed"]["hit"])

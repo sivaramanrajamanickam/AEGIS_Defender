@@ -397,6 +397,10 @@ class WebAuditor:
         guessed = 0
         for label, cl, res in sources:
             try:
+                self.findings += await _sc.discover_paths(self, cl, res, label)
+            except Exception as e:  # noqa: BLE001 - discovery is a bonus; failure is recorded
+                self.details["param-probes"] = self.details.get("param-probes", "") + f" | path discovery failed: {type(e).__name__}"
+            try:
                 guessed += await _sc.guess_params(self, cl, res)
             except Exception:  # noqa: BLE001 - parameter guessing is a bonus; failure is reported below
                 pass
