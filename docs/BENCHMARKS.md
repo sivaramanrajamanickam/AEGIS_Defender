@@ -14,7 +14,7 @@ Run one with: `gh workflow run benchmark-suite.yml`, then read the log (SCORE, M
 
 Run: `python -m bench.faultline` (workflow job `faultline`). The apps' home page links to nothing, so the tester is **given the endpoint list** (method, path, parameter name) from FaultLine's public catalogue, like an API description; the vulnerability class is NOT given. This is **not** FaultLine's official scorer (which also wants static evidence).
 
-Result of the first run: **27 of 60 apps found (45%)** (see the job log for the per-app and per-class table; baseline in `bench/baseline/faultline.json`).
+Result of the latest GitHub run: **42 of 60 apps found (70%)** (first run was 27 of 60) (see the job log for the per-app and per-class table; baseline in `bench/baseline/faultline.json`).
 
 Found generically: SQL injection (error-based, UNION, JSON body, login bypass), NoSQL operator login bypass, reflected XSS (HTML, attribute, JS contexts), command injection (GET), SSTI (Jinja), code injection (eval/compile), path traversal (plain and double-encoded), SSRF (basic, IP bypass, redirect chain, thumbnail, feed), open redirect (incl. protocol-relative).
 
@@ -24,5 +24,13 @@ Still missed, with the reason (not tuned away):
 - IDOR (3), mass assignment, function-level authorisation: need an ownership manifest (who owns which record); not generically knowable.
 - XXE (3), signed-in SQLi (3), PDF/webhook SSRF (2), shlex/format command injection (2), exec blind injection, archive/symlink traversal: not found yet - queued.
 
+## Nua-Bench (5 labs, 20 listed findings each) - latest GitHub run
+Workflow `nua-bench.yml`. Checklists are taken from the labs' README tables; they are NOT the labs' full flaw lists.
+Found: lab1 9/20, lab2 7/20, lab3 6/20, lab4 13/20, lab5 2/20 (37/100 overall). Baselines: `bench/baseline/nua*.json`.
+Still missed (not tuned away): blind/second-order SQLi, SSTI in admin-only template fields, XXE behind multipart/JSON import endpoints that the crawl cannot reach, IDOR on API endpoints only reachable from script, double-encoding/prefix traversal bypasses, version-specific CVEs on services (Tomcat, Struts, phpMyAdmin, MailHog), deserialisation (not testable black-box). Lab 5 hides most handlers under unlinked `/api/*.php` endpoints; the new content discovery only guesses common names.
+
+## OWASP API Vulnerabilities Challenges - differential suite
+Workflow `api-challenges.yml`: each challenge is run `--vulnerable=true` and `--vulnerable=false`. 15 of 119 challenges are wired so far. Latest: **TP 14, FN 1, FP 0, TN 15** (missed: exposed-files-base-path). Fixed mode is the negative suite; skipped or crashed scans are counted as "not tested", never as clean.
+
 ## Queued, not done yet
-Nua-Bench (5 Docker labs, ~4 GB RAM each) and OWASP API Vulnerabilities Challenges (`--vulnerable=false` as the negative suite).
+OWASP Benchmark, VulnerableApp, Mutillidae, bWAPP, AltoJ, RailsGoat, and the other 104 API challenges.
