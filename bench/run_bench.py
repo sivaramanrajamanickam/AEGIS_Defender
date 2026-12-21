@@ -116,6 +116,40 @@ def webgoat(base):
     return cfg, expect
 
 
+def dvga(base):
+    """Damn Vulnerable GraphQL Application: anonymous, GraphQL only."""
+    cfg = AuthConfig([], "", "form")
+    expect = [("GraphQL introspection enabled", r"graphql.*introspection|introspection"), ("GraphiQL / GraphQL IDE exposed", r"graphiql|graphql.*(ide|playground)|exposed:/graphiql"),
+              ("security headers missing", r"^hdr:"), ("CORS allows any origin", r"cors:"), ("debug / stack-trace information disclosed", r"disclos|stack|debug|probe:sqli")]
+    return cfg, expect
+
+
+def vampi(base):
+    """VAmPI (vulnerable REST API): DB created with its own /createdb call, two users registered and logged in."""
+    c = httpx.Client(base_url=base, timeout=30)
+    print(f"[setup] createdb: HTTP {c.get('/createdb').status_code}")
+    accts = {}
+    for n in ("alice", "bob"):
+        u, pw = f"{n}{uuid.uuid4().hex[:5]}", "Bench#" + uuid.uuid4().hex[:8]
+        c.post("/users/v1/register", json={"username": u, "password": pw, "email": f"{u}@bench.test"})
+        r = c.post("/users/v1/login", json={"username": u, "password": pw})
+        tok = r.json().get("auth_token", "") if r.status_code == 200 else ""
+        print(f"[setup] {n}: login HTTP {r.status_code}, token {'yes' if tok else 'no'}")
+        accts[n] = Account(n, u, "", bearer=tok)
+    man = {"disposable": True, "identities": ["alice", "bob"], "resources": [],
+           "enumeration": {"url": "/users/v1/login", "known_user": accts["alice"].username, "user_key": "username", "pass_key": "password"}}
+    cfg = AuthConfig(list(accts.values()), "", "form", manifest=man, write_approved=True)
+    expect = [("API documentation public (Swagger UI / openapi)", r"exposed:/(swagger|openapi|api-docs)|openapi-public|/ui"), ("debug endpoint returns user data without login", r"api:sensitive|access:api-anon:/users/v1/_debug|_debug"),
+              ("user enumeration on login", r"auth:enumeration"), ("token weaknesses", r"^jwt:"), ("security headers missing", r"^hdr:"), ("SQL injection on /users/v1/<name>", r"probe:sqli")]
+    return cfg, expect
+
+
+def wrongsecrets(base):
+    cfg = AuthConfig([], "", "form")
+    expect = [("management/actuator endpoints exposed", r"exposed:/actuator|actuator"), ("security headers missing", r"^hdr:"), ("secret or credential in served content", r"secret|credential|api[-_ ]?key|js:")]
+    return cfg, expect
+
+
 def lab_negative():
     """Negative suite: planted flaws in the sample lab (vulnerable mode) and the same app fixed (secure mode). Here the ground truth is complete, so precision is real."""
     from aegis.lab.selftest import scan_lab
@@ -146,7 +180,7 @@ def lab_negative():
 def main(kind, base):
     if kind == "lab":
         return lab_negative()
-    cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat}[kind](base)
+    cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat, "dvga": dvga, "vampi": vampi, "wrongsecrets": wrongsecrets}[kind](base)
     t0 = time.time()
     wa = asyncio.run(WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 40, "max_depth": 3, "max_seconds": 150, "js": True}, auth_cfg=cfg).run())
     print(f"\n===== AEGIS vs {kind} ({base}) - {time.time() - t0:.0f}s, {len(wa.findings)} findings =====")

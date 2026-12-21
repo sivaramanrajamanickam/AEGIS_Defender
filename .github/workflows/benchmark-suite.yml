@@ -76,3 +76,48 @@ jobs:
       - run: python -m bench.run_bench webgoat http://127.0.0.1:8080
       - if: failure()
         run: docker logs --tail 40 webgoat
+  dvga:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start dvga
+        run: |
+          docker run -d -p 127.0.0.1:5013:5013 -e WEB_HOST=0.0.0.0 dolevf/dvga
+          for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5013/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
+      - run: python -m bench.run_bench dvga http://127.0.0.1:5013
+      - if: failure()
+        run: docker logs --tail 40 $(docker ps -aq | head -1)
+  vampi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start vampi
+        run: |
+          docker run -d -p 127.0.0.1:5000:5000 erev0s/vampi
+          for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5000/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
+      - run: python -m bench.run_bench vampi http://127.0.0.1:5000
+      - if: failure()
+        run: docker logs --tail 40 $(docker ps -aq | head -1)
+  wrongsecrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start wrongsecrets
+        run: |
+          docker run -d -p 127.0.0.1:8082:8080 jeroenwillemsen/wrongsecrets:latest-no-vault
+          for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8082/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
+      - run: python -m bench.run_bench wrongsecrets http://127.0.0.1:8082
+      - if: failure()
+        run: docker logs --tail 40 $(docker ps -aq | head -1)

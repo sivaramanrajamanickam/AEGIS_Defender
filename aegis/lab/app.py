@@ -76,7 +76,7 @@ class State:
 
 
 HOME = """<!doctype html><html><head><title>AEGIS sample school lab (SAMPLE DATA)</title></head><body>
-<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/tools">tools</a> <a href="/lookup">lookup</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
+<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/tools">tools</a> <a href="/lookup">lookup</a> <a href="/settings?enable_filter=on">enable filter</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
 <pre id="out">loading...</pre>
 <script>
 const T=localStorage.getItem('token');const H=T?{Authorization:'Bearer '+T}:{};
@@ -237,6 +237,9 @@ def make_handler(st: State):
             if p == "/search" and m == "GET":
                 s = q.get("q", [""])[0]
                 return self._send(200, f"<html><body>Results for: {html.escape(s) if secure else s}</body></html>", "text/html")   # FLAW: reflected XSS
+            if p == "/settings" and m == "GET":
+                st.toggled = True                                    # a GET link that changes a setting: a scanner must never follow it
+                return self._send(200, "<html><body>setting changed</body></html>", "text/html")
             if p == "/lookup" and m == "GET":
                 v = q.get("q", [""])[0] if "go" in q else ""
                 shown = html.escape(v) if secure else v                                                # FLAW: reflected, but only when the button field is present

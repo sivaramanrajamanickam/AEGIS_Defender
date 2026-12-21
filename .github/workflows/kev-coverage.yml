@@ -1,0 +1,20 @@
+name: KEV coverage report
+# After the daily KEV refresh: how many of CISA's known exploited vulnerabilities does AEGIS have a remote test for? Writes docs/KEV_COVERAGE.md.
+on:
+  schedule: [{cron: "47 2 * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git pull -q --rebase origin main || true
+      - run: git clone -q --depth 1 https://github.com/projectdiscovery/nuclei-templates /tmp/nt
+      - run: python -m bench.kev_coverage /tmp/nt
+      - name: Commit if changed
+        run: |
+          git config user.name "aegis-bot"; git config user.email "aegis-bot@users.noreply.github.com"
+          git add data/kev_coverage.json docs/KEV_COVERAGE.md
+          git diff --cached --quiet || (git commit -m "intel: KEV coverage report" && git pull -q --rebase origin main && git push)

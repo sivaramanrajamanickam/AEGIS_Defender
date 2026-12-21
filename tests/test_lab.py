@@ -100,3 +100,8 @@ def test_lab_new_probe_flaws_found_and_not_on_fixed_app():
     for k in ("probe:traversal", "probe:cmdi", "ssrf:probe"):
         assert any(x.startswith(k) for x in v), k
         assert not any(x.startswith(k) for x in s), k
+
+
+def test_scanner_never_follows_a_get_link_that_switches_a_setting():
+    wa, srv = scan("vulnerable", write=False, js=False)
+    assert not getattr(srv.state, "toggled", False)

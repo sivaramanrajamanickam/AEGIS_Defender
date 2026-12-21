@@ -30,7 +30,8 @@ CONF, LIKELY, MANUAL = V.CONFIRMED.value, V.LIKELY.value, V.NEEDS_MANUAL.value
 UNSAFE_URL = re.compile(
     r"(?i)(log-?out|sign-?out|signoff|logoff|delete|remove|destroy|unsubscribe|deactivate|cancel|revoke|purge|wipe|"
     r"uninstall|clear-?cache|reset|checkout|add-?to-?cart|/cart/add|/pay(ment)?\b|/buy\b|/order/(place|confirm)|approve|reject|"
-    r"/delete|[?&](action|op|do)=(delete|remove|del|destroy|logout|cancel))")
+    r"create-?db|reset-?db|init-?db|/setup(\.php)?(\b|$)|/delete|[?&](action|op|do)=(delete|remove|del|destroy|logout|cancel)|"
+    r"[?&](phpids|enable\w*|disable\w*|activate|toggle\w*|clear\w*|empty\w*|flush|install\w*|switch\w*|turn_?o(n|ff))(=|&|$))")   # a GET link that switches a setting must never be followed by a scanner
 STATIC_EXT = re.compile(r"(?i)\.(png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|eot|otf|mp4|webm|mp3|wav|avi|mov|pdf|zip|gz|tgz|tar|7z|rar|exe|msi|dmg|iso|docx?|xlsx?|pptx?|css|map)(\?|$)")
 TRACKING = re.compile(r"(?i)^(utm_|fbclid|gclid|mc_|_ga)")
 LOGIN_HINT = re.compile(r"(?i)(log ?in|sign ?in|password)")
