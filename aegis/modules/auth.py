@@ -697,6 +697,22 @@ def cookie_findings(aud, s: Session) -> list[Finding]:
                                cwe=["CWE-614" if "Secure" in issues else "CWE-1004"], rule_id=f"auth:cookie:{name}:{'-'.join(issues)}",
                                impact="The cookie that proves a user is logged in can be stolen by script (HttpOnly), sent over plain HTTP (Secure) or abused cross-site (SameSite).",
                                remediation="Set Secure; HttpOnly; SameSite=Lax (or Strict) on the session cookie."))
+    reported = {f.rule_id.split(":")[2] for f in out}
+    try:
+        jar = list(s.client.cookies.jar)
+    except Exception:
+        jar = []
+    for c in jar:                                     # cookies issued before the password was sent (login page) or by any earlier response in this session
+        if c.name in reported or not re.search(r"(?i)sess|auth|token|sid|jwt|login|remember", c.name):
+            continue
+        issues = [i for i, bad in (("Secure", https and not c.secure), ("HttpOnly", not c.has_nonstandard_attr("HttpOnly")), ("SameSite", not c.has_nonstandard_attr("SameSite"))) if bad]
+        if issues:
+            out.append(Finding(title=f"Session cookie '{c.name}' is missing {'/'.join(issues)}", category="session-management",
+                               severity="high" if ("Secure" in issues or "HttpOnly" in issues) else "medium", asset=aud.host, source="aegis-auth", url=s.login_page,
+                               evidence=f"Cookie {c.name}=… in the signed-in session lacks: {', '.join(issues)}.", confidence="high", verification=CONF,
+                               cwe=["CWE-614" if "Secure" in issues else "CWE-1004"], rule_id=f"auth:cookie:{c.name}:{'-'.join(issues)}",
+                               impact="The cookie that proves a user is logged in can be stolen by script (HttpOnly), sent over plain HTTP (Secure) or abused cross-site (SameSite).",
+                               remediation="Set Secure; HttpOnly; SameSite=Lax (or Strict) on the session cookie."))
     for name, before in s.pre_cookies.items():
         if re.search(r"(?i)sess|sid|auth|token", name) and _cookie_dict(s.client).get(name) == before and before:
             out.append(Finding(title=f"Session identifier '{name}' is not renewed at login (session fixation)", category="session-management", severity="high",

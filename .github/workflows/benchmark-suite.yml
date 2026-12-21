@@ -28,6 +28,7 @@ jobs:
           for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:8081/login.php && break; sleep 3; done
       - name: Raw evidence (own throw-away container)
         run: |
+          T0=$(curl -s -c /tmp/j0 http://127.0.0.1:8081/setup.php | grep -o "user_token' value='[0-9a-f]*" | cut -d"'" -f3); curl -s -b /tmp/j0 -o /dev/null -d "create_db=Create / Reset Database&user_token=$T0" http://127.0.0.1:8081/setup.php
           J=/tmp/j; curl -s -c $J -D /tmp/h1 http://127.0.0.1:8081/login.php -o /tmp/l.html; grep -i set-cookie /tmp/h1
           T=$(grep -o "user_token' value='[0-9a-f]*" /tmp/l.html | cut -d"'" -f3)
           curl -s -b $J -c $J -o /dev/null -d "username=admin&password=password&Login=Login&user_token=$T" http://127.0.0.1:8081/login.php
