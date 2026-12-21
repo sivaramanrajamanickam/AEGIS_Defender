@@ -28,6 +28,8 @@ jobs:
           # the labs' own Dockerfiles use end-of-life Debian repositories, so use the published images (their README: pull + up --no-build)
           docker compose pull && docker compose up -d --no-build || docker compose up -d --build
           for i in $(seq 1 90); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:${{ matrix.port }}/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 5; done
+          sleep 45   # databases inside the labs finish seeding after the web port opens
+          curl -s -o /dev/null -w 'home: HTTP %{http_code}, %{size_download} bytes\n' http://127.0.0.1:${{ matrix.port }}/
           docker ps
       - run: python -m bench.run_bench ${{ matrix.kind }} http://127.0.0.1:${{ matrix.port }}
       - if: failure()

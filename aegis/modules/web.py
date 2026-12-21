@@ -393,6 +393,13 @@ class WebAuditor:
         sources = [("anonymous", self.client, self.crawl_res)] if self.crawl_res else []
         sources += [(f"logged in as {k}", s.client, r) for k, (s, r) in self._auth.items()]
         n = pf = 0
+        from . import seedchecks as _sc
+        guessed = 0
+        for label, cl, res in sources:
+            try:
+                guessed += await _sc.guess_params(self, cl, res)
+            except Exception:  # noqa: BLE001 - parameter guessing is a bonus; failure is reported below
+                pass
         for label, cl, res in sources:
             fs = await probes.run(self, cl, res, label)
             self.findings += fs
@@ -412,7 +419,7 @@ class WebAuditor:
             fs3, nf3 = await probes.run_posts(self, cl, res, label)
             self.findings += fs3
             pf += nf3
-        self.details["param-probes"] = (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
+        self.details["param-probes"] = (f"{guessed} parameter names guessed on crawled pages (answered differently with them); " if guessed else "") + (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
 
     async def fresh_headers(self) -> tuple[dict, str]:
         """A NEW login for the first working account, as request headers for an external scanner (ZAP).

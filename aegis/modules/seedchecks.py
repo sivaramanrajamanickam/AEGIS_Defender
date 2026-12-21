@@ -197,3 +197,49 @@ async def post_throttle(aud, client, res, label="anonymous", tries=12) -> list[F
                            f"{tries} POSTs with random values to {path} -> statuses {sorted(set(codes))}; no 429/423, no Retry-After or rate-limit headers.", conf="medium", ver=LIKELY, cwe=["CWE-307", "CWE-770"], cat="rate-limiting",
                            impact="Passwords, reset codes and one-time codes can be guessed by automated attempts.", fix="Limit attempts per account and per address (429 with Retry-After), add lockout/back-off and CAPTCHA after repeated failures."))
     return out
+
+
+COMMON_PARAMS = ["q", "search", "query", "s", "keyword", "id", "name", "page", "file", "path", "url", "redirect", "next", "return", "callback", "lang", "filter", "category", "cat", "sort", "type", "view", "template", "content", "message", "msg", "host", "domain", "ref", "src", "feed", "data", "code", "user", "order", "product", "item", "format", "to", "target"]
+
+
+async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
+    """Pages whose parameters are not written in any link or form (search boxes built in script, hidden handlers): try common names with a harmless marker.
+    A name counts only if the page ANSWERS DIFFERENTLY with it (marker echoed, or a different page body than without) - then the normal probes are run on it.
+    Bounded: <= cap_pages pages x ~40 names, GET only, scope-throttled."""
+    added = 0
+    pages = []
+    seen = set()
+    for u in sorted(res.pages):
+        k = u.split("?")[0]
+        if k in seen or re.search(r"(?i)\.(css|js|png|jpe?g|gif|svg|ico|woff2?|pdf|zip)$", k):
+            continue
+        from . import crawler as _c
+        if _c.UNSAFE_URL.search(k):
+            continue
+        seen.add(k)
+        pages.append(k)
+    for k in pages[:cap_pages]:
+        have = set(res.params.get(k, ()))
+        try:
+            base = await aud.get(k, client=client)
+            if base is None or base.status_code >= 400 or "html" not in base.headers.get("content-type", "") + ("html" if base.text[:20].lstrip().startswith("<") else ""):
+                continue
+            found = 0
+            for nm in COMMON_PARAMS:
+                if nm in have or found >= cap_params:
+                    continue
+                tag = "aeg" + secrets.token_hex(3)
+                r = await aud.get(f"{k}?{nm}={tag}", client=client)
+                if r is None or r.status_code >= 500:
+                    continue
+                echoed = tag in r.text[:300_000]
+                differs = abs(len(r.content) - len(base.content)) > 40 and r.status_code == base.status_code
+                if echoed or differs:
+                    res.params[k].add(nm)
+                    found += 1
+                    added += 1
+        except ScopeError:
+            continue
+        except Exception:
+            continue
+    return added
