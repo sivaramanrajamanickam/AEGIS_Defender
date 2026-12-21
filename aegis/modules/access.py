@@ -198,6 +198,10 @@ def decode_jwt(token: str):
     return json.loads(_b64(h)), json.loads(_b64(p)), sig
 
 
+WEAK_SECRETS = ["secret", "random", "password", "jwt", "jwtsecret", "jwt_secret", "changeme", "123456", "key", "admin", "test", "your-256-bit-secret", "supersecret", "secretkey",
+                "mysecret", "s3cr3t", "default", "token", "letmein", "qwerty", "hs256-secret", "my_secret_key", "development", "dev"]
+
+
 def jwt_findings(aud, label: str, s) -> list[Finding]:
     """Passive analysis of a JSON Web Token the app received. Reports claim NAMES and timings only, never values."""
     supplied = [s.account.bearer] if getattr(s.account, "bearer", "") else []        # tokens the operator supplied are analysed too
@@ -219,6 +223,18 @@ def jwt_findings(aud, label: str, s) -> list[Finding]:
         if alg in ("none", "") or not sig:
             add(f"Login token for '{label}' is not signed (alg: {hdr.get('alg')!r})", "critical", "The JSON Web Token header says it is unsigned or has an empty signature.", "alg-none",
                 "Always sign tokens (HS256 with a long random secret, or RS256/ES256) and reject 'none' on the server.", ["CWE-347"])
+        if alg in ("hs256", "hs384", "hs512"):
+            import hashlib
+            import hmac
+            hm = {"hs256": hashlib.sha256, "hs384": hashlib.sha384, "hs512": hashlib.sha512}[alg]
+            head, payload, _ = t.split(".")
+            for i, sec in enumerate(WEAK_SECRETS):
+                mac = hmac.new(sec.encode(), f"{head}.{payload}".encode(), hm).digest()
+                if base64.urlsafe_b64encode(mac).rstrip(b"=").decode() == sig if isinstance(sig, str) else False:
+                    add(f"Login token for '{label}' is signed with a guessable secret", "critical",
+                        f"The token's signature matches entry #{i + 1} of a built-in list of {len(WEAK_SECRETS)} very common signing secrets (the secret itself is not stored). Anyone can forge tokens for any user.", "weak-secret",
+                        "Replace the signing secret with a long random value (32+ random bytes) kept only on the server, rotate it, and invalidate existing tokens.", ["CWE-521", "CWE-347"], V.CONFIRMED.value)
+                    break
         exp, iat = pl.get("exp"), pl.get("iat")
         if exp is None:
             add(f"Login token for '{label}' never expires", "medium", "The token has no 'exp' (expiry) claim.", "no-exp", "Give access tokens a short life (for example 15-60 minutes) and use refresh tokens.", ["CWE-613"])
@@ -306,6 +322,8 @@ async def openapi_discover(aud, label: str, s, res) -> list[Finding]:
         for pth, ops in paths.items():
             if not isinstance(ops, dict):
                 continue
+            if "get" in ops and "{" in pth and len(getattr(res, "path_templates", ())) < 20:
+                res.path_templates.add(aud.base + re.sub(r"\{[^}]+\}", "{}", pth, count=1) if pth.count("{") == 1 else "")
             url = aud.base + re.sub(r"\{[^}]+\}", "1", pth)
             if "get" in ops and url not in res.api_urls and len(res.api_urls) < 200:
                 res.api_urls.add(url)

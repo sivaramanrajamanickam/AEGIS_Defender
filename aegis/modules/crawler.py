@@ -121,6 +121,7 @@ class CrawlResult:
     limit_hit: str = ""
     errors: int = 0
     texts: dict = field(default_factory=dict)       # url -> body (kept for analysis, trimmed)
+    path_templates: set = field(default_factory=set)      # GET paths with ONE {parameter} from a public API description, e.g. https://h/users/v1/{}
     api_urls: set = field(default_factory=set)      # XHR/fetch GET endpoints the page's JavaScript called (browser pass)
 
     def summary(self) -> str:
@@ -264,7 +265,8 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
             res.param_urls[u] = u
     for f in res.forms:
         if f["method"] == "get":
-            names = [x["name"] for x in f["inputs"] if x["type"] not in ("submit", "button", "hidden", "password")]
+            names = [x["name"] for x in f["inputs"] if x["name"] and x["type"] not in ("submit", "button", "password", "file")
+                     and not (x["type"] == "hidden" and re.search(r"(?i)token|csrf|nonce|xsrf|viewstate|authenticity", x["name"]))]   # hidden fields are attacker-controlled too
             if names:
                 base = f["action_url"].split("#")[0].split("?")[0]          # action="#" means "this page": the fragment must not swallow the query
                 res.params[base].update(names)

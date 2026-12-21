@@ -271,3 +271,23 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
             except Exception:
                 continue
     return out, n
+
+
+async def path_probes(aud, client, res, label="anonymous", cap=15) -> list[Finding]:
+    """Path parameters from a public API description (/users/v1/{name}): a stray quote that makes the API print a database error."""
+    out = []
+    for tpl in sorted(t for t in getattr(res, "path_templates", ()) if t.count("{}") == 1)[:cap]:
+        try:
+            base = await aud.get(tpl.replace("{}", "aegis" + secrets.token_hex(2)), client=client)
+            r = await aud.get(tpl.replace("{}", "aegis'"), client=client)
+            if r is not None and SQL_ERR.search(r.text[:300_000]) and not (base is not None and SQL_ERR.search(base.text[:300_000])):
+                path = urlparse(tpl).path
+                out.append(Finding(title=f"Path parameter in {path} triggers a database error (possible SQL injection)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                   url=tpl.replace("{}", "x"), rule_id=f"probe:sqli:{path}:path", confidence="medium", verification=LIKELY, cwe=["CWE-89"],
+                                   evidence=f"A single quote in the URL path segment made the API print a database error ({label} session). A normal value did not.",
+                                   impact="An attacker may read or change the database.", remediation="Use parameterised queries / prepared statements; never build SQL from path or query values; hide database errors."))
+        except ScopeError:
+            continue
+        except Exception:
+            continue
+    return out

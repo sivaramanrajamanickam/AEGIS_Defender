@@ -391,6 +391,7 @@ class WebAuditor:
             fs = await probes.run(self, cl, res, label)
             self.findings += fs
             n += len(probes.targets(res))
+            self.findings += await probes.path_probes(self, cl, res, label)
             fs2, nf = await probes.run_forms(self, cl, res, label)
             self.findings += fs2
             pf += nf
@@ -886,6 +887,14 @@ class WebAuditor:
                          impact="Attackers can browse and download every file in the folder.")
 
     async def check_graphql(self):
+        for p in ("/graphiql", "/graphql/playground", "/playground", "/altair", "/voyager", "/graphql/console"):
+            r = await self.get(self.base + p)
+            if r and r.status_code == 200 and re.search(r"(?i)graphiql|graphql playground|altair graphql|graphql-voyager", r.text[:200_000]):
+                self.add(title=f"GraphQL IDE is publicly reachable at {p}", category="api", severity="low", url=self.base + p,
+                         evidence="The page loads an interactive GraphQL query tool for anyone.", confidence="high", verification=CONF, cwe=["CWE-200"], rule_id=f"graphql:ide:{p}",
+                         impact="Gives attackers a ready-made console to explore and call every query and mutation.",
+                         remediation="Disable GraphiQL / Playground in production (or protect it with authentication and an IP allow-list).")
+                break
         for p in ("/graphql", "/api/graphql"):
             r = await self.get(self.base + p, method="POST", json={"query": "{__schema{queryType{name}}}"})
             if r and r.status_code == 200 and "__schema" in r.text and "queryType" in r.text:

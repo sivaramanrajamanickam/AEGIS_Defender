@@ -43,6 +43,7 @@ LAB_FLAWS = {
     "dirlist:/ftp": "/ftp/ is a browsable folder listing",
     "cors:wildcard": "Access-Control-Allow-Origin: * on every answer",
     "probe:reflect:/lookup": "/lookup (GET form, action='#', only runs when its button is sent) reflects the value unescaped",
+    "jwt:weak-secret": "login tokens are signed with the guessable secret 'secret'",
     "probe:cmdi:/tools": "POST /tools (form field 'host') passes the value to a shell",
     "probe:traversal": "/view?file= returns files outside its folder",
     "probe:cmdi": "/ping?host= passes the value to a shell",
@@ -128,7 +129,7 @@ def make_handler(st: State):
             if secure:
                 pl.update({"iat": int(time.time()), "exp": int(time.time()) + 900})
             p = _b64(json.dumps(pl).encode())
-            return f"{h}.{p}." + _b64(hmac.new(JWT_SECRET, f"{h}.{p}".encode(), hashlib.sha256).digest())
+            return f"{h}.{p}." + _b64(hmac.new((b"secret" if not secure else JWT_SECRET), f"{h}.{p}".encode(), hashlib.sha256).digest())
 
         def _auth(self):
             """-> (user, via) ; via is 'bearer' or 'cookie'"""
@@ -139,7 +140,7 @@ def make_handler(st: State):
                     hdr, pl = json.loads(_unb64(h)), json.loads(_unb64(p))
                     if hdr.get("alg") == "none" and not secure:
                         return st.users.get(pl.get("uid")), "bearer"                       # FLAW: unsigned token accepted
-                    good = _b64(hmac.new(JWT_SECRET, f"{h}.{p}".encode(), hashlib.sha256).digest())
+                    good = _b64(hmac.new((b"secret" if not secure else JWT_SECRET), f"{h}.{p}".encode(), hashlib.sha256).digest())
                     if hdr.get("alg") == "HS256" and hmac.compare_digest(sig, good) and (not secure or pl.get("exp", 0) > time.time()):
                         return st.users.get(pl.get("uid")), "bearer"
                 except Exception:

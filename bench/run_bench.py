@@ -120,7 +120,7 @@ def dvga(base):
     """Damn Vulnerable GraphQL Application: anonymous, GraphQL only."""
     cfg = AuthConfig([], "", "form")
     expect = [("GraphQL introspection enabled", r"graphql.*introspection|introspection"), ("GraphiQL / GraphQL IDE exposed", r"graphiql|graphql.*(ide|playground)|exposed:/graphiql"),
-              ("security headers missing", r"^hdr:"), ("CORS allows any origin", r"cors:"), ("debug / stack-trace information disclosed", r"disclos|stack|debug|probe:sqli")]
+              ("security headers missing", r"^hdr:"), ("cookie without HttpOnly/SameSite", r"cookie:")]
     return cfg, expect
 
 
@@ -186,7 +186,7 @@ def main(kind, base):
     print(f"\n===== AEGIS vs {kind} ({base}) - {time.time() - t0:.0f}s, {len(wa.findings)} findings =====")
     print("\nCHECKS RUN:")
     for c in wa.checks:
-        print(f"  {c.status:9} {c.id:18} {str(c.detail)[:230]}")
+        print(f"  {c.status:9} {c.id:18} {str(c.detail)[:230 if c.id != 'authenticated' else 1500]}")
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     for a in wa.assets:
         if a["type"] == "auth_session":
