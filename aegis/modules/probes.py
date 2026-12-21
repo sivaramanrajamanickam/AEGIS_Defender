@@ -85,9 +85,23 @@ class _Listener:
 
             def log_message(self, *a):
                 pass
-        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        self.srv = HTTPServer(("0.0.0.0", 0), H)   # nosec B104 - needed so a target inside a container can call back; only used while testing a loopback target, answers a fixed word to a random token path
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    @staticmethod
+    def addresses() -> list[str]:
+        """Addresses a target may reach us on: itself (127.0.0.1), the primary LAN address, and the usual Docker bridge gateway (the target may run in a container)."""
+        import socket
+        out = ["127.0.0.1"]
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+                so.connect(("192.0.2.1", 9))                  # no packet is sent; this only selects the outgoing interface
+                out.append(so.getsockname()[0])
+        except OSError:
+            pass
+        out.append("172.17.0.1")
+        return list(dict.fromkeys(out))
 
     def close(self):
         self.srv.shutdown()
@@ -154,16 +168,19 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                         break
             if lst and URL_PARAM.search(name):
                 tok = "aegis-" + secrets.token_hex(4)
-                su = _with(url, name, f"http://127.0.0.1:{lst.port}/{tok}")
-                aud.g.check_url(su.split("?")[0])
-                await aud.g.throttle()
-                was = client.follow_redirects
-                client.follow_redirects = False                  # a redirect to our address is an open redirect, not SSRF: only the SERVER itself may reach the listener
-                try:
-                    await client.get(su, follow_redirects=False)
-                except Exception:
-                    pass
-                client.follow_redirects = was
+                for addr in lst.addresses():
+                    su = _with(url, name, f"http://{addr}:{lst.port}/{tok}")
+                    aud.g.check_url(su.split("?")[0])
+                    await aud.g.throttle()
+                    was = client.follow_redirects
+                    client.follow_redirects = False                  # a redirect to our address is an open redirect, not SSRF: only the SERVER itself may reach the listener
+                    try:
+                        await client.get(su, follow_redirects=False)
+                    except Exception:
+                        pass
+                    client.follow_redirects = was
+                    if any(tok in h for h in lst.hits):
+                        break
                 if any(tok in h for h in lst.hits):
                     out.append(Finding(title=f"Parameter '{name}' makes the server fetch any address (SSRF)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
                                        url=url.split("?")[0], rule_id=f"ssrf:probe:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-918"],

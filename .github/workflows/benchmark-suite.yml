@@ -88,6 +88,10 @@ jobs:
         run: |
           docker run -d -p 127.0.0.1:5013:5013 -e WEB_HOST=0.0.0.0 dolevf/dvga
           for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5013/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
+      - name: Raw evidence (own throw-away container)
+        run: |
+          for p in /graphiql /graphql /; do echo "=== $p"; curl -s -D - http://127.0.0.1:5013$p | head -c 500 | head -12; echo; done
+          curl -s -I -H 'Origin: https://evil.example' http://127.0.0.1:5013/graphql | grep -i access-control
       - run: python -m bench.run_bench dvga http://127.0.0.1:5013
       - if: failure()
         run: docker logs --tail 40 $(docker ps -aq | head -1)
@@ -103,6 +107,12 @@ jobs:
         run: |
           docker run -d -p 127.0.0.1:5000:5000 erev0s/vampi
           for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5000/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
+      - name: Raw evidence (own throw-away container)
+        run: |
+          curl -s -X POST http://127.0.0.1:5000/users/v1/login -H 'Content-Type: application/json' -d '{"username":"nobody-zz","password":"x"}'; echo
+          curl -s http://127.0.0.1:5000/createdb >/dev/null; curl -s -X POST http://127.0.0.1:5000/users/v1/register -H 'Content-Type: application/json' -d '{"username":"evid1","password":"pw1","email":"e@x.test"}' >/dev/null
+          curl -s -X POST http://127.0.0.1:5000/users/v1/login -H 'Content-Type: application/json' -d '{"username":"evid1","password":"wrong"}'; echo
+          curl -s "http://127.0.0.1:5000/users/v1/evid1'" | head -c 300; echo
       - run: python -m bench.run_bench vampi http://127.0.0.1:5000
       - if: failure()
         run: docker logs --tail 40 $(docker ps -aq | head -1)
