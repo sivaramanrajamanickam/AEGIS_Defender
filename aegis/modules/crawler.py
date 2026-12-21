@@ -265,7 +265,7 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
         if f["method"] == "get":
             names = [x["name"] for x in f["inputs"] if x["type"] not in ("submit", "button", "hidden", "password")]
             if names:
-                base = f["action_url"].split("?")[0]
+                base = f["action_url"].split("#")[0].split("?")[0]          # action="#" means "this page": the fragment must not swallow the query
                 res.params[base].update(names)
                 res.form_defaults.setdefault(base, [(x["name"], x.get("value") or ("1" if x["type"] in ("text", "search", "number", "input", "") else x.get("value", ""))) for x in f["inputs"]
                                                     if x["name"] and x["type"] not in ("password", "file", "checkbox", "radio", "reset", "image")])

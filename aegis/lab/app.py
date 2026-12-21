@@ -42,6 +42,7 @@ LAB_FLAWS = {
     "access:mass-assignment:registration": "POST /api/register accepts the 'role' field (anyone can register as admin)",
     "dirlist:/ftp": "/ftp/ is a browsable folder listing",
     "cors:wildcard": "Access-Control-Allow-Origin: * on every answer",
+    "probe:reflect:/lookup": "/lookup (GET form, action='#', only runs when its button is sent) reflects the value unescaped",
     "probe:cmdi:/tools": "POST /tools (form field 'host') passes the value to a shell",
     "probe:traversal": "/view?file= returns files outside its folder",
     "probe:cmdi": "/ping?host= passes the value to a shell",
@@ -75,7 +76,7 @@ class State:
 
 
 HOME = """<!doctype html><html><head><title>AEGIS sample school lab (SAMPLE DATA)</title></head><body>
-<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/tools">tools</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
+<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/tools">tools</a> <a href="/lookup">lookup</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
 <pre id="out">loading...</pre>
 <script>
 const T=localStorage.getItem('token');const H=T?{Authorization:'Bearer '+T}:{};
@@ -236,6 +237,10 @@ def make_handler(st: State):
             if p == "/search" and m == "GET":
                 s = q.get("q", [""])[0]
                 return self._send(200, f"<html><body>Results for: {html.escape(s) if secure else s}</body></html>", "text/html")   # FLAW: reflected XSS
+            if p == "/lookup" and m == "GET":
+                v = q.get("q", [""])[0] if "go" in q else ""
+                shown = html.escape(v) if secure else v                                                # FLAW: reflected, but only when the button field is present
+                return self._send(200, f"<html><body><form action='#' method='GET'><input type='text' name='q'><input type='submit' name='go' value='Go'></form><p>{shown}</p></body></html>", "text/html")
             if p == "/tools" and m == "GET":
                 return self._send(200, "<html><body><form method='post' action='/tools'><input name='host' value=''><input type='submit' name='go' value='Run'></form></body></html>", "text/html")
             if p == "/tools" and m == "POST":
