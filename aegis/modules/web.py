@@ -386,12 +386,15 @@ class WebAuditor:
         from . import probes
         sources = [("anonymous", self.client, self.crawl_res)] if self.crawl_res else []
         sources += [(f"logged in as {k}", s.client, r) for k, (s, r) in self._auth.items()]
-        n = 0
+        n = pf = 0
         for label, cl, res in sources:
             fs = await probes.run(self, cl, res, label)
             self.findings += fs
             n += len(probes.targets(res))
-        self.details["param-probes"] = f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test"
+            fs2, nf = await probes.run_forms(self, cl, res, label)
+            self.findings += fs2
+            pf += nf
+        self.details["param-probes"] = (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
 
     async def fresh_headers(self) -> tuple[dict, str]:
         """A NEW login for the first working account, as request headers for an external scanner (ZAP).

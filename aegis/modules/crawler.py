@@ -111,6 +111,7 @@ class CrawlResult:
     pages: dict = field(default_factory=dict)       # url -> {status, depth, ctype, title, size, hash}
     forms: list = field(default_factory=list)       # {page, action, method, inputs}
     params: dict = field(default_factory=lambda: defaultdict(set))   # url(no query) -> {param names}
+    form_defaults: dict = field(default_factory=dict)                # url(no query) -> [(field, harmless default)] of a GET form, so probes send the whole form, button included
     param_urls: dict = field(default_factory=dict)  # normalised url with query -> page that linked it
     scripts: set = field(default_factory=set)
     external: set = field(default_factory=set)
@@ -264,7 +265,10 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
         if f["method"] == "get":
             names = [x["name"] for x in f["inputs"] if x["type"] not in ("submit", "button", "hidden", "password")]
             if names:
-                res.params[f["action_url"].split("?")[0]].update(names)
+                base = f["action_url"].split("?")[0]
+                res.params[base].update(names)
+                res.form_defaults.setdefault(base, [(x["name"], x.get("value") or ("1" if x["type"] in ("text", "search", "number", "input", "") else x.get("value", ""))) for x in f["inputs"]
+                                                    if x["name"] and x["type"] not in ("password", "file", "checkbox", "radio", "reset", "image")])
     return res
 
 

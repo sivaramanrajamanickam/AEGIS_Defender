@@ -51,11 +51,13 @@ def targets(res, cap=40):
                 seen.add(key)
                 out.append((u, k))
     for base, names in res.params.items():
+        fd = getattr(res, "form_defaults", {}).get(base)
+        full = base + "?" + urlencode(fd) if fd else base          # a GET form is sent whole (its button too): many pages only run their query when the button field is present
         for k in names:
             key = (urlparse(base).path, k)
             if key not in seen:
                 seen.add(key)
-                out.append((base, k))
+                out.append((full, k))
     return out[:cap]
 
 
@@ -186,3 +188,77 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
         except Exception:      # one broken URL must not stop the rest; absence of results is reported via the check's own status
             continue
     return out
+
+
+async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[Finding], int]:
+    """POST forms: the same harmless markers (quote, echo arithmetic, reflection) sent in each text field.
+    POST is a state-changing method, so this only runs when the operator approved write tests (disposable test data) - see AuthConfig.write_approved."""
+    out: list[Finding] = []
+    cfg = getattr(aud, "auth_cfg", None)
+    if not (cfg and getattr(cfg, "write_approved", False)):
+        return out, 0
+    aud.g.require_profile("advanced")
+    from . import crawler
+    from urllib.parse import urljoin
+    n = 0
+    seen = set()
+    for f in res.forms:
+        if f["method"] != "post" or any(x["type"] in ("password", "file") for x in f["inputs"]):
+            continue
+        key = f["action_url"].split("?")[0]
+        fields = [x for x in f["inputs"] if x["type"] in ("text", "search", "textarea", "input", "") and x["name"]]
+        if key in seen or not fields or n >= cap:
+            continue
+        seen.add(key)
+        n += 1
+        page = f.get("page") or key
+        for fld in fields:
+            try:
+                async def send(value):
+                    pg = await aud.get(page, client=client)           # fresh hidden fields (anti-forgery tokens) for every request
+                    form = f
+                    if pg is not None and "html" in pg.headers.get("content-type", ""):
+                        for f2 in crawler.parse_html(pg.text[:600_000]).forms:
+                            if f2["method"] == "post" and urljoin(page, f2["action"] or page).split("?")[0] == urljoin(page, f["action"] or page).split("?")[0]:
+                                form = dict(f2, action_url=f["action_url"])
+                                break
+                    data = {}
+                    for x in form["inputs"]:
+                        if not x["name"] or x["type"] in ("checkbox", "radio", "file", "reset", "image"):
+                            continue
+                        if x["type"] in ("submit", "button"):
+                            if x.get("value"):
+                                data.setdefault(x["name"], x["value"])
+                            continue
+                        data[x["name"]] = x.get("value") or "1"
+                    data[fld["name"]] = value
+                    return await aud.get(f["action_url"], method="POST", client=client, data=data)
+                tag = "AEGIS" + secrets.token_hex(2)
+                for sep in (";", "|", "&&"):
+                    r = await send(f"1{sep}echo {tag}$((6*7))")
+                    if r is not None and f"{tag}42" in r.text[:300_000]:
+                        out.append(Finding(title=f"Form field '{fld['name']}' runs operating-system commands (command injection)", category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                           url=key, rule_id=f"probe:cmdi:{urlparse(key).path}:{fld['name']}", confidence="high", verification=CONF, cwe=["CWE-78"],
+                                           evidence=f"Sending '{sep}echo <marker>$((6*7))' in '{fld['name']}' (POST, {label} session) made the page print the marker followed by 42.",
+                                           impact="An attacker can run any command on the server.", remediation="Never pass form values to a shell; use library functions or an argument list and a strict allow-list."))
+                        break
+                base_r = await send("1")
+                r = await send("1'")
+                if r is not None and SQL_ERR.search(r.text[:300_000]) and not (base_r is not None and SQL_ERR.search(base_r.text[:300_000])):
+                    out.append(Finding(title=f"Form field '{fld['name']}' triggers a database error (possible SQL injection)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                       url=key, rule_id=f"probe:sqli:{urlparse(key).path}:{fld['name']}", confidence="medium", verification=LIKELY, cwe=["CWE-89"],
+                                       evidence=f"A single quote in '{fld['name']}' (POST, {label} session) made the page print a database error.", impact="An attacker may read or change the database.",
+                                       remediation="Use parameterised queries / prepared statements; hide database errors from users."))
+                canary = "aegis" + secrets.token_hex(3)
+                probe = canary + '"\'<' + canary[-3:] + ">"
+                r = await send(probe)
+                if r is not None and "html" in r.headers.get("content-type", "") and probe in r.text[:600_000]:
+                    out.append(Finding(title=f"Form field '{fld['name']}' is reflected without encoding (possible XSS)", category="injection", severity="medium", asset=aud.host, source="aegis-probe",
+                                       url=key, rule_id=f"probe:reflect:{urlparse(key).path}:{fld['name']}", confidence="medium", verification=LIKELY, cwe=["CWE-79"],
+                                       evidence=f"A marker with quote and angle-bracket characters sent in '{fld['name']}' (POST, {label} session) came back unchanged.",
+                                       impact="If the context allows script, an attacker can run JavaScript in a victim's browser.", remediation="HTML-encode output for its context; use auto-escaping templates; add a strict CSP."))
+            except ScopeError:
+                continue
+            except Exception:
+                continue
+    return out, n

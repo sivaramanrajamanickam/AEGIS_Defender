@@ -13,6 +13,7 @@ import copy
 import hashlib
 import hmac
 import html
+import urllib.parse
 import json
 import re
 import secrets
@@ -41,6 +42,7 @@ LAB_FLAWS = {
     "access:mass-assignment:registration": "POST /api/register accepts the 'role' field (anyone can register as admin)",
     "dirlist:/ftp": "/ftp/ is a browsable folder listing",
     "cors:wildcard": "Access-Control-Allow-Origin: * on every answer",
+    "probe:cmdi:/tools": "POST /tools (form field 'host') passes the value to a shell",
     "probe:traversal": "/view?file= returns files outside its folder",
     "probe:cmdi": "/ping?host= passes the value to a shell",
     "ssrf:probe": "/preview?url= makes the server fetch any address",
@@ -73,7 +75,7 @@ class State:
 
 
 HOME = """<!doctype html><html><head><title>AEGIS sample school lab (SAMPLE DATA)</title></head><body>
-<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
+<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/tools">tools</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
 <pre id="out">loading...</pre>
 <script>
 const T=localStorage.getItem('token');const H=T?{Authorization:'Bearer '+T}:{};
@@ -234,6 +236,14 @@ def make_handler(st: State):
             if p == "/search" and m == "GET":
                 s = q.get("q", [""])[0]
                 return self._send(200, f"<html><body>Results for: {html.escape(s) if secure else s}</body></html>", "text/html")   # FLAW: reflected XSS
+            if p == "/tools" and m == "GET":
+                return self._send(200, "<html><body><form method='post' action='/tools'><input name='host' value=''><input type='submit' name='go' value='Run'></form></body></html>", "text/html")
+            if p == "/tools" and m == "POST":
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0") or 0)).decode("utf-8", "ignore")
+                h = urllib.parse.parse_qs(raw).get("host", [""])[0]
+                mm = None if secure else re.search(r"echo\s+(\S+?)\$\(\((\d+)\*(\d+)\)\)", h)       # FLAW: form value reaches a (simulated) shell
+                out = f"{mm.group(1)}{int(mm.group(2)) * int(mm.group(3))}" if mm else "ok"
+                return self._send(200, f"<html><body><pre>{html.escape(out)}</pre></body></html>", "text/html")
             if p == "/view" and m == "GET":
                 f = q.get("file", [""])[0]
                 if secure or not re.search(r"(\.\./|^/)", f): return self._send(200, "<html><body>Lab notes: nothing to see.</body></html>", "text/html")
@@ -247,7 +257,6 @@ def make_handler(st: State):
                 u = q.get("url", [""])[0]
                 if not secure and u.startswith("http://127.0.0.1"):                                       # FLAW: server fetches any address (only loopback is really contacted in the lab)
                     try:
-                        import urllib.request
                         urllib.request.urlopen(u, timeout=3).read(100)  # nosec B310 - lab only, http://127.0.0.1 prefix checked above
                     except Exception:
                         pass

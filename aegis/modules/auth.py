@@ -93,6 +93,7 @@ class Session:
     login_page: str = ""
     pre_cookies: dict = field(default_factory=dict)
     login_set_cookies: list = field(default_factory=list)
+    page_set_cookies: list = field(default_factory=list)      # Set-Cookie headers of the login page itself (the session cookie is often issued there, before the password is sent)
     logout: list = field(default_factory=list)      # (kind, url, form) candidates
     token: str = field(default="", repr=False)      # token issued by a JSON login; scrubbed from all output
     storage: dict = field(default_factory=dict, repr=False)      # browser login: localStorage/sessionStorage of the signed-in page (for the JavaScript crawl)
@@ -261,6 +262,8 @@ async def _login_inner(aud, cfg: AuthConfig, acct: Account, known_forms: list[di
         # fresh page load = the pre-login cookies we compare against for session fixation
         fresh = await aud.get(page, client=s.client)
         s.pre_cookies = _cookie_dict(s.client)
+        if fresh is not None:
+            s.page_set_cookies = fresh.headers.get_list("set-cookie")
         if fresh is not None and fresh.status_code < 400 and "html" in fresh.headers.get("content-type", ""):
             # hidden fields (CSRF / anti-forgery tokens) belong to THIS session: take them from the page just loaded, not from the earlier crawl
             try:
@@ -681,7 +684,7 @@ def _similar(a: str, b: str) -> bool:
 
 def cookie_findings(aud, s: Session) -> list[Finding]:
     out, https = [], aud.base.startswith("https")
-    for sc in s.login_set_cookies:
+    for sc in list(s.login_set_cookies) + list(s.page_set_cookies):
         name = sc.split("=", 1)[0].strip()
         low = sc.lower()
         if not re.search(r"(?i)sess|auth|token|sid|jwt|login|remember", name):

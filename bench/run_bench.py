@@ -82,7 +82,7 @@ def dvwa(base):
         print(f"[setup] DVWA database create: HTTP {r.status_code}")
     except Exception as e:
         print("[setup] DVWA setup failed:", e)
-    cfg = AuthConfig([Account("admin", "admin", "password")], base + "/login.php", "form")
+    cfg = AuthConfig([Account("admin", "admin", "password")], base + "/login.php", "form", write_approved=True)
     expect = [("SQL injection (/vulnerabilities/sqli id)", r"probe:sqli:/vulnerabilities/sqli"), ("reflected XSS (/vulnerabilities/xss_r name)", r"probe:reflect:/vulnerabilities/xss_r"),
               ("file inclusion / path traversal (/vulnerabilities/fi page)", r"probe:traversal:/vulnerabilities/fi"), ("command injection (/vulnerabilities/exec)", r"probe:cmdi:/vulnerabilities/exec"),
               ("session cookie without HttpOnly", r"cookie:.*httponly|HttpOnly"), ("security headers missing", r"^hdr:"), ("signed-in area was assessed", r"cache-control|auth:cache|cookie:"),
@@ -99,7 +99,7 @@ def nodegoat(base):
         err = re.findall(r"(?i)(?:alert[^>]*>|class=\"[^\"]*error[^\"]*\"[^>]*>)\s*([^<]{3,120})", r.text)
         print(f"[setup] signup {n}: HTTP {r.status_code} {err[:2]}")
         accts.append(Account(n, u, pw))
-    cfg = AuthConfig(accts, base + "/login", "form")
+    cfg = AuthConfig(accts, base + "/login", "form", write_approved=True)
     expect = [("session cookie without HttpOnly/Secure", r"cookie:"), ("security headers missing", r"^hdr:"), ("other users' allocations readable (IDOR /allocations/<id>)", r"access:.*allocations|bola"),
               ("SSRF through /research?url=", r"ssrf:probe:/research"), ("reflected input / XSS", r"probe:reflect"), ("no CSRF protection", r"csrf"),
               ("signed-in area was assessed", r"cache-control|auth:cache|cookie:")]
@@ -111,7 +111,7 @@ def webgoat(base):
     u, pw = "bench" + uuid.uuid4().hex[:6], "Bn" + uuid.uuid4().hex[:6]          # WebGoat accepts 6-10 character passwords
     r = httpx.post(base + "/WebGoat/register.mvc", data={"username": u, "password": pw, "matchingPassword": pw, "agree": "agree"}, timeout=60, follow_redirects=False)
     print(f"[setup] WebGoat register: HTTP {r.status_code}")
-    cfg = AuthConfig([Account("user", u, pw)], base + "/WebGoat/login", "form")
+    cfg = AuthConfig([Account("user", u, pw)], base + "/WebGoat/login", "form", write_approved=True)
     expect = [("security headers missing", r"^hdr:"), ("session cookie flags", r"cookie:"), ("signed-in area was assessed", r"cache-control|auth:cache|cookie:|auth:")]
     return cfg, expect
 
