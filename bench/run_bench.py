@@ -246,6 +246,12 @@ def main(kind, base):
         for lab_, (_s, r_) in wa._auth.items():
             print(f"  DEBUG [{lab_}] probe targets: " + ", ".join(f"{u.split('//',1)[-1][:70]}|{k}" for u, k in _p.targets(r_)))
             print(f"  DEBUG [{lab_}] GET forms: " + ", ".join(f"{f['action_url'][-40:]}({','.join(x['name'] for x in f['inputs'] if x['name'])})" for f in r_.forms if f['method'] == 'get')[:900])
+    if os.environ.get("BENCH_DEBUG", "1") == "1":
+        for lab_, rr_ in [("anonymous", wa.crawl_res)] + [(k, v[1]) for k, v in wa._auth.items()]:
+            if rr_ is None:
+                continue
+            print(f"  DEBUG [{lab_}] pages crawled ({len(rr_.pages)}): " + ", ".join(sorted(u.split('//', 1)[-1].split('/', 1)[-1][:40] for u in rr_.pages))[:1500])
+            print(f"  DEBUG [{lab_}] forms ({len(rr_.forms)}): " + "; ".join(f"{f['method']} {f['action_url'].split('//', 1)[-1].split('/', 1)[-1][:35]}({','.join(x['name'] + ':' + x['type'][:4] for x in f['inputs'] if x['name'])[:70]})" for f in rr_.forms)[:2200])
     print("\nFINDINGS (severity / verification / rule / title):")
     for f in sorted(wa.findings, key=lambda f: (order.get(f.severity, 5), f.rule_id)):
         print(f"  {f.severity:8} {str(f.verification):13} {f.rule_id[:60]:60} {f.title[:110]}")
