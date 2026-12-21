@@ -36,6 +36,10 @@ jobs:
           docker compose -f docker-compose.yml --compatibility up -d
           for i in $(seq 1 100); do curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8888/identity/api/auth/login -H 'Content-Type: application/json' -d '{"email":"x@x.com","password":"x"}' | grep -qE "^(400|401|403|404)$" && break; sleep 5; done
           docker ps --format '{{.Names}} {{.Status}}'
+      - name: Evidence for the two surprising crAPI findings (what does the server really answer?)
+        run: |
+          for u in /.env /workshop/api/shop/orders/1 /workshop/api/shop/orders/987654321 /nonexistent-aegis-page; do
+            echo "=== GET $u (no login)"; curl -s -D - -o /tmp/b http://127.0.0.1:8888$u | head -6; head -c 160 /tmp/b; echo; done
       - name: AEGIS vs crAPI
         run: python bench/run_bench.py crapi http://127.0.0.1:8888
       - if: failure()
