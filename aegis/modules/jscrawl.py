@@ -32,11 +32,13 @@ def available() -> tuple[bool, str]:
     return True, ""
 
 
-async def _launch(pw):
+async def _launch(pw, headless: bool = True):
     last = None
-    for kw in ({}, {"channel": "chrome"}, {"executable_path": "/usr/bin/google-chrome"}, {"channel": "msedge"}):
+    # a visible window prefers the person's own Chrome/Edge (looks normal to the site); headless prefers the bundled Chromium
+    order = ({}, {"channel": "chrome"}, {"executable_path": "/usr/bin/google-chrome"}, {"channel": "msedge"}) if headless else ({"channel": "chrome"}, {"channel": "msedge"}, {})
+    for kw in order:
         try:
-            return await pw.chromium.launch(headless=True, args=["--no-sandbox"], **kw)
+            return await pw.chromium.launch(headless=headless, args=["--no-sandbox"] if headless else [], **kw)
         except Exception as e:           # try the next browser
             last = e
     raise RuntimeError(f"no usable Chromium/Chrome/Edge found ({type(last).__name__}). Run: playwright install chromium")

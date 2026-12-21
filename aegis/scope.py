@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import ipaddress
+import socket
 import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
@@ -55,6 +56,7 @@ class ScopeGuard:
             raise ScopeError("Scope must list at least one host.")
         self.scope, self.auth, self.audit = scope, auth, audit
         self._last = 0.0
+        self._dns: dict = {}
 
     # --- host / url checks -------------------------------------------------
     def _match(self, host: str, patterns: list[str]) -> bool:
@@ -77,8 +79,45 @@ class ScopeGuard:
             pass
         return True
 
+    def _resolved_blocked(self, host: str) -> str:
+        """DNS-rebinding / SSRF guard: a name on the allow-list that RESOLVES to a private, loopback, link-local (e.g. the 169.254.169.254
+        cloud metadata address) or other non-public address is refused, unless the operator allowed private addresses for an internal test.
+        Resolution failure is not a block (the request itself will fail). Answers are cached 5 minutes; a name that changes its answer
+        between this check and the connection is a residual risk, so hosted deployments should also restrict egress at the firewall."""
+        if self.scope.allow_private_ips:
+            return ""
+        try:
+            ipaddress.ip_address(host)
+            return ""                                         # a literal address was already judged in host_allowed
+        except ValueError:
+            pass
+        now = time.time()
+        hit = self._dns.get(host)
+        if hit and now - hit[0] < 300:
+            ips = hit[1]
+        else:
+            try:
+                ips = sorted({ai[4][0] for ai in socket.getaddrinfo(host, None)})
+            except OSError:
+                ips = []
+            self._dns[host] = (now, ips)
+        for raw in ips:
+            try:
+                ip = ipaddress.ip_address(raw.split("%")[0])
+            except ValueError:
+                continue
+            ip = getattr(ip, "ipv4_mapped", None) or ip
+            if not ip.is_global:
+                return f"{host!r} resolves to {ip}, a non-public address"
+        return ""
+
     def check_host(self, host: str, action: str = "access"):
         ok = self.host_allowed(host)
+        blocked = self._resolved_blocked(host.lower().rstrip(".")) if ok else ""
+        if blocked:
+            if self.audit:
+                self.audit("scope_deny", f"{action} {host}: {blocked}")
+            raise ScopeError(f"Refused: {blocked}. Scanning private/internal addresses needs an explicit internal-test scope (allow_private_ips).")
         if self.audit:
             self.audit("scope_allow" if ok else "scope_deny", f"{action} {host}")
         if not ok:

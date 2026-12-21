@@ -61,6 +61,10 @@ class AuthConfig:
     user_selector: str = ""          # browser login: CSS selector of the username box, e.g. "#credential" (optional; auto-detected when empty)
     pass_selector: str = ""          # browser login: CSS selector of the password box, e.g. "#password"
     submit_selector: str = ""        # browser login: CSS selector of the login button (optional)
+    manual_wait: int = 600           # manual login: seconds to wait for the person to log in
+    allow_invalid_tls: bool = False  # default: refuse to send credentials/tokens to a site whose certificate does not verify
+    verify_url: str = ""             # optional identity check after login, e.g. /api/me (path or full URL) - must answer 200 while signed in
+    verify_text: str = ""            # optional text that the verify_url answer must contain, e.g. the account's username
 
     def secrets(self) -> list[str]:
         return [s for a in self.accounts for s in a.secrets()]
@@ -93,10 +97,12 @@ class Session:
     extra_secrets: list = field(default_factory=list, repr=False)   # browser login: session cookie/token values, scrubbed from all output
 
 
-def _new_client(extra_headers=None) -> httpx.AsyncClient:
+def _new_client(extra_headers=None, verify: bool = True) -> httpx.AsyncClient:
+    """Signed-in clients VERIFY the site's certificate by default: credentials and session tokens must not go to an impostor.
+    (Certificate problems are reported by the TLS checks; `allow_invalid_tls` lets a test copy with a self-signed certificate be tested.)"""
     h = {"User-Agent": UA}
     h.update(extra_headers or {})
-    return httpx.AsyncClient(headers=h, timeout=20, verify=False)   # nosec B501 - same reason as the main auditor: cert validity is reported separately
+    return httpx.AsyncClient(headers=h, timeout=20, verify=verify)
 
 
 def _cookie_dict(client: httpx.AsyncClient) -> dict:
@@ -145,7 +151,54 @@ async def _hop(aud, client, method, url, **kw):
         return
 
 
+async def _tls_problem(aud, cfg) -> str:
+    """Before any credential or token is sent: does the site's certificate verify? Returns a message if not."""
+    if cfg.allow_invalid_tls or not aud.base.startswith("https://"):
+        return ""
+    try:
+        aud.g.check_url(aud.base + "/", "auth")
+        await aud.g.throttle()
+        async with _new_client() as c:
+            await c.get(aud.base + "/")
+    except ScopeError:
+        raise
+    except httpx.HTTPError as e:
+        if "CERTIFICATE" in str(e).upper() or "SSL" in str(e).upper():
+            return ("the site's security certificate does not verify (" + str(e)[:90] + "). Login was NOT attempted, so no password or session token was sent to a possibly fake server. "
+                    "Fix the certificate, or tick 'allow invalid certificate' only for a test copy you trust.")
+    return ""
+
+
 async def login(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) -> Session:
+    """Log one account in (form / json / browser / manual / supplied cookie), then apply the optional identity check."""
+    if cfg.login_mode != "manual":                                   # manual: the person sees the browser's own certificate warning
+        try:
+            bad = await _tls_problem(aud, cfg)
+        except ScopeError as e:
+            return Session(account=acct, detail=f"login refused by scope: {e}")
+        if bad:
+            return Session(account=acct, detail=bad)
+    s = await _login_inner(aud, cfg, acct, known_forms)
+    if s.ok and cfg.verify_url:
+        u = cfg.verify_url if cfg.verify_url.startswith("http") else aud.base + "/" + cfg.verify_url.lstrip("/")
+        secrets = cfg.secrets() + s.extra_secrets + ([s.token] if s.token else [])
+        try:
+            aud.g.check_url(u, "auth")
+            r = await aud.get(u, client=s.client)
+        except ScopeError as e:
+            r = None
+            s.detail += f" Identity check refused by scope: {e}."
+        good = r is not None and r.status_code == 200 and (not cfg.verify_text or cfg.verify_text in r.text)
+        if good:
+            s.detail += f" Identity check passed ({u} answered 200" + (f" and contains the expected text)" if cfg.verify_text else ")") + "."
+        else:
+            s.ok = False
+            s.detail += f" BUT the identity check failed ({u} answered " + (str(r.status_code) if r is not None else "nothing") + (" without the expected text" if r is not None and r.status_code == 200 else "") + "), so this is NOT treated as a signed-in session."
+        s.detail = scrub(s.detail, secrets)
+    return s
+
+
+async def _login_inner(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) -> Session:
     s = Session(account=acct)
     secrets = cfg.secrets()
     # ---- credential styles that need no form ----
@@ -155,7 +208,7 @@ async def login(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) ->
             hdr["Authorization"] = "Bearer " + acct.bearer
         if acct.cookie:
             hdr["Cookie"] = acct.cookie
-        s.client = _new_client(hdr)
+        s.client = _new_client(hdr, verify=not cfg.allow_invalid_tls)
         r = await aud.get(aud.base + "/", client=s.client)
         s.ok = bool(r is not None and r.status_code < 400)
         s.landing = aud.base + "/"
@@ -163,12 +216,14 @@ async def login(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) ->
         if r is not None:
             _note_logout(s, r, aud.base + "/")
         return s
-    s.client = _new_client()
+    s.client = _new_client(verify=not cfg.allow_invalid_tls)
     try:
         if cfg.login_mode == "json":
             return await _login_json(aud, cfg, acct, s)
         if cfg.login_mode == "browser":
             return await _login_browser(aud, cfg, acct, s)
+        if cfg.login_mode == "manual":
+            return await _login_manual(aud, cfg, acct, s)
         page = None
         urls = [cfg.login_url] if cfg.login_url else []
         form = None
@@ -357,7 +412,7 @@ async def _login_browser(aud, cfg, acct, s: Session, note: str = "") -> Session:
         async with jscrawl.async_playwright() as pw:
             browser = await jscrawl._launch(pw)
             try:
-                ctx = await browser.new_context(ignore_https_errors=True, user_agent=jscrawl.crawler_ua())
+                ctx = await browser.new_context(ignore_https_errors=cfg.allow_invalid_tls, user_agent=jscrawl.crawler_ua())
 
                 async def gate(route):
                     req = route.request
@@ -445,7 +500,10 @@ async def _login_browser(aud, cfg, acct, s: Session, note: str = "") -> Session:
     finally:
         s.detail = scrub(s.detail, secrets)
 
-    # ---- judge (conservative: unsure = NOT logged in, and no authenticated checks run) ----
+    return _adopt(s, host, st, cookies, pre, stats, secrets, note)
+
+def _adopt(s: Session, host, st, cookies, pre, stats, secrets, note, manual: bool = False) -> Session:
+    """Turn what a browser login produced (cookies, storage, final page) into a Session. Conservative: unsure = NOT logged in."""
     s.storage = {"local": st["local"], "session": st["session"]}
     tokens = _storage_tokens(st["local"], st["session"])
     new_cookies = [c for c in cookies if pre.get(c["name"]) != c["value"]]
@@ -461,8 +519,11 @@ async def _login_browser(aud, cfg, acct, s: Session, note: str = "") -> Session:
         s.token = jwt
     s.landing = crawler.normalise(st["url"])
     why = f" (browser: {stats['blocked_writes']} stray write requests blocked, {stats['oos']} out-of-scope requests blocked)" if (stats["blocked_writes"] or stats["oos"]) else ""
-    if FAILED.search(st["alerts"] + " " + st["text"][:6000]):
+    if not manual and FAILED.search(st["alerts"] + " " + st["text"][:6000]):
         s.detail = note + "the site answered with a login-failure message (wrong username/password, or the account is locked). AEGIS made one attempt only and stopped." + why
+        return s
+    if st["pw"] and manual:
+        s.detail = note + "a password box is still visible on the page, so it does not look logged in. Log in fully, then press the green button." + why
         return s
     if st["pw"]:
         s.detail = note + "after submitting, the login form is still shown" + (f" with this message: {st['alerts'][:120]}" if st["alerts"] else "") + " - login not accepted. AEGIS made one attempt only and stopped." + why
@@ -472,12 +533,89 @@ async def _login_browser(aud, cfg, acct, s: Session, note: str = "") -> Session:
         return s
     s.ok = True
     kinds = ", ".join(x for x, y in (("session cookie", new_cookies), ("token in browser storage", tokens)) if y)
-    s.detail = note + f"login accepted by the real browser ({kinds} issued; landed on {s.landing}). " + ("A log-out control is visible." if LOGOUT.search(st["text"]) else "No log-out control seen.") + why
+    who = "login done by you in a visible browser" if manual else "login accepted by the real browser"
+    s.detail = note + f"{who} ({kinds} issued; landed on {s.landing}). " + ("A log-out control is visible." if LOGOUT.search(st["text"]) else "No log-out control seen.") + why
     _note_logout(s, _Html(st["html"]), s.landing)
     if jwt:
         s.detail += " Bearer token taken from browser storage and used for API requests."
     s.detail = scrub(s.detail, secrets + s.extra_secrets)
     return s
+
+MANUAL_BUTTON_JS = """(() => { if (window.top !== window) return;
+  const mk = () => { if (document.getElementById('aegis-done')) return; const b = document.createElement('button'); b.id = 'aegis-done';
+    b.textContent = 'AEGIS: I am logged in - continue the scan';
+    b.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;padding:14px 18px;background:#16a34a;color:#fff;font:600 15px system-ui,sans-serif;border:0;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer';
+    b.onclick = () => window.__aegis_done(); (document.body || document.documentElement).appendChild(b); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mk); else mk(); setInterval(mk, 1500); })()"""
+
+
+async def _login_manual(aud, cfg, acct, s: Session) -> Session:
+    """The PERSON logs in, in a real visible Chrome/Edge window (so CAPTCHA, MFA, SSO and odd forms all work), then presses a green
+    button. AEGIS never sees or types a password: it only takes over the resulting session cookies and storage of in-scope sites."""
+    import os
+    import sys
+    from . import jscrawl
+    ok, why = jscrawl.available()
+    if not ok:
+        s.detail = "manual login not possible: " + why
+        return s
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        s.detail = "manual login needs a screen: run AEGIS on your own computer (the dashboard from the Windows launcher), not on GitHub Actions or a server."
+        return s
+    g, host = aud.g, urlparse(aud.base).hostname
+    start = cfg.login_url or aud.base + "/"
+    try:
+        g.check_url(start, "auth")
+    except ScopeError as e:
+        s.detail = f"login page refused by scope: {e}"
+        return s
+    inscope = lambda h: bool(h) and g.host_allowed(h.lstrip("."))          # noqa: E731
+    done, closed = asyncio.Event(), asyncio.Event()
+
+    async def _cb(*_a):
+        done.set()
+    try:
+        async with jscrawl.async_playwright() as pw:
+            browser = await jscrawl._launch(pw, headless=False)
+            try:
+                browser.on("disconnected", lambda *_: closed.set())
+                ctx = await browser.new_context(no_viewport=True)
+                await ctx.expose_function("__aegis_done", _cb)
+                await ctx.add_init_script(MANUAL_BUTTON_JS)
+                page = await ctx.new_page()
+                try:
+                    await page.goto(start, wait_until="domcontentloaded", timeout=30000)
+                except Exception:
+                    pass                                                       # the person can type the address themselves
+                pre = {c["name"]: c["value"] for c in await ctx.cookies() if inscope(c["domain"])}
+                s.pre_cookies, s.login_page = dict(pre), start
+                waiters = [asyncio.ensure_future(done.wait()), asyncio.ensure_future(closed.wait())]
+                await asyncio.wait(waiters, timeout=cfg.manual_wait, return_when=asyncio.FIRST_COMPLETED)
+                for w in waiters:
+                    w.cancel()
+                if not done.is_set():
+                    s.detail = ("the browser window was closed before the green button was pressed" if closed.is_set()
+                                else f"no login within {cfg.manual_wait // 60} minutes (the green 'I am logged in' button was not pressed)") + ". Authenticated checks were NOT run."
+                    return s
+                st = None
+                for pg in reversed(ctx.pages):                                  # the most recent page that belongs to the client's site
+                    try:
+                        if inscope(urlparse(pg.url).hostname or ""):
+                            st = await pg.evaluate(STATE_JS)
+                            break
+                    except Exception:
+                        continue
+                cookies = [c for c in await ctx.cookies() if inscope(c["domain"])]
+            finally:
+                await browser.close()
+    except Exception as e:
+        s.detail = f"manual login failed: {type(e).__name__}: {str(e)[:160]}"
+        return s
+    if st is None:
+        s.detail = "no tab of the client's site was open when the button was pressed (you were on another site). Go back to the site, then press the button."
+        return s
+    return _adopt(s, host, st, cookies, pre, {"blocked_writes": 0, "oos": 0}, [], "", manual=True)
+
 
 
 def _judge(s: Session, post_resp, land, home, login_page) -> tuple[bool, str]:
@@ -553,7 +691,7 @@ async def anonymous_exposure(aud, anon_res, auth_res: crawler.CrawlResult, label
     out = []
     cands = [u for u, i in auth_res.pages.items() if i["status"] == 200 and u not in anon_res.pages and "html" in i.get("ctype", "")][:cap]
     for u in cands:
-        anon = _new_client()          # a fresh cookie-less visitor for every page, so one request cannot log the next one in
+        anon = _new_client(verify=not aud.auth_cfg.allow_invalid_tls)          # a fresh cookie-less visitor for every page, so one request cannot log the next one in
         try:
             r = await aud.get(u, client=anon)
             if r is None or r.status_code != 200 or r.is_redirect:
@@ -627,7 +765,7 @@ async def logout_check(aud, s: Session, protected_url: str) -> list[Finding]:
                 pass
     except (ScopeError, httpx.HTTPError):
         return []
-    replay = _new_client(old_headers)
+    replay = _new_client(old_headers, verify=not aud.auth_cfg.allow_invalid_tls)
     for k, v in old_cookies.items():
         replay.cookies.set(k, v, domain=urlparse(aud.base).hostname)
     try:

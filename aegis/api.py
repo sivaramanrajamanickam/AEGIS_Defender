@@ -69,6 +69,9 @@ class ScanReq(BaseModel):
     user_selector: str = ""
     pass_selector: str = ""
     submit_selector: str = ""
+    allow_invalid_tls: bool = False
+    verify_url: str = ""
+    verify_text: str = ""
     js_crawl: bool = False                  # also explore JavaScript-built pages with a headless browser (needs Playwright)
     zap_active: bool = False                # ZAP full active attack scan (advanced + approval only)
 
@@ -108,13 +111,15 @@ async def start(req: ScanReq):
         if missing:
             raise HTTPException(400, "ZAP active scanning is not started yet - please " + " and ".join(missing) + ". It submits forms and sends attack payloads, so use it on a test copy or with the client's explicit OK.")
     auth_cfg = None
+    if req.login_mode == "manual" and not req.accounts:
+        raise HTTPException(400, "Manual login: type a label for Account 1 (e.g. 'user') so AEGIS knows which signed-in session this is. No password is needed.")
     if req.accounts:
         if not req.accounts_authorised:
             raise HTTPException(400, "Confirm that the client supplied these test accounts for this assessment (accounts_authorised).")
         if req.profile == "passive":
             raise HTTPException(400, "Signed-in testing needs profile active_safe or advanced.")
-        if req.login_mode not in ("form", "json", "browser"):
-            raise HTTPException(400, "login_mode must be 'form', 'json' or 'browser'")
+        if req.login_mode not in ("form", "json", "browser", "manual"):
+            raise HTTPException(400, "login_mode must be 'form', 'json', 'browser' or 'manual'")
         from .modules.auth import Account, AuthConfig
         auth_cfg = AuthConfig([Account(a.label.strip()[:30] or f"user{i + 1}", a.username, a.password.get_secret_value(), a.cookie.get_secret_value(), a.bearer.get_secret_value())
                                for i, a in enumerate(req.accounts)], req.login_url, req.login_mode)
@@ -125,6 +130,7 @@ async def start(req: ScanReq):
             setattr(auth_cfg, nm, val.strip())
         if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
             raise HTTPException(400, "Give BOTH the username box and the password box (e.g. #credential and #password), or neither.")
+        auth_cfg.allow_invalid_tls, auth_cfg.verify_url, auth_cfg.verify_text = req.allow_invalid_tls, req.verify_url.strip()[:300], req.verify_text.strip()[:200]
         store.audit("auth_accounts_declared", f"{req.url} labels={[a.label for a in auth_cfg.accounts]} (credentials held in memory only)")
     try:
         scope = Scope(include_hosts=req.include or [urlparse(req.url).hostname], exclude_hosts=req.exclude_hosts,

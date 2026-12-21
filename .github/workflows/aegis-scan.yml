@@ -19,6 +19,8 @@ on:
       login_mode: {description: "Signed-in testing: form | browser | json (form switches to the browser by itself on JavaScript sites)", default: form, required: false}
       user_selector: {description: "Optional: CSS selector of the username box on the login page, e.g. #credential (use with pass_selector)", required: false}
       pass_selector: {description: "Optional: CSS selector of the password box, e.g. #password", required: false}
+      verify_url: {description: "Optional: after login this path (e.g. /api/me) must answer 200 while signed in, else the login is not accepted", required: false}
+      verify_text: {description: "Optional: text the verify_url answer must contain", required: false}
       accounts_authorised: {description: "Tick to confirm the client supplied this test account for this assessment and agreed to signed-in testing", type: boolean, default: false, required: false}
       repo_url: {description: "Optional: client source repo to clone for SAST/secrets/dependency scans (https URL; private repos need a PAT secret)", required: false}
 permissions:
@@ -72,6 +74,8 @@ jobs:
           TEST_USER: ${{ inputs.test_username }}
           LOGIN_URL: ${{ inputs.login_url }}
           LOGIN_MODE: ${{ inputs.login_mode }}
+          VURL: ${{ inputs.verify_url }}
+          VTXT: ${{ inputs.verify_text }}
           USEL: ${{ inputs.user_selector }}
           PSEL: ${{ inputs.pass_selector }}
           ACCT_OK: ${{ inputs.accounts_authorised }}
@@ -94,6 +98,8 @@ jobs:
             if [ -z "$AEGIS_PASS_USER" ]; then echo "Add the repository secret AEGIS_TEST_PASSWORD (Settings > Secrets and variables > Actions) first."; exit 2; fi
             ARGS+=(--account "user:$TEST_USER" --accounts-authorised --login-mode "${LOGIN_MODE:-form}")
             if [ -n "$LOGIN_URL" ]; then ARGS+=(--login-url "$LOGIN_URL"); fi
+            if [ -n "$VURL" ]; then ARGS+=(--verify-url "$VURL"); fi
+            if [ -n "$VTXT" ]; then ARGS+=(--verify-text "$VTXT"); fi
             if [ -n "$USEL" ] && [ -n "$PSEL" ]; then ARGS+=(--user-selector "$USEL" --pass-selector "$PSEL"); fi
           fi
           aegis scan "$TARGET" --authorised-by "$BY" --statement "$STATEMENT" --profile "$PROFILE" --max-rps "$RPS" --days 1 --out report.html "${ARGS[@]}"

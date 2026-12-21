@@ -30,3 +30,11 @@
 - One attempt per account; a wrong password is never retried.
 - It judges success from the form disappearing plus a new session cookie or stored token. If a site behaves differently AEGIS reports 'not confirmed' and runs no signed-in checks, rather than guessing.
 - Verified against a local JavaScript test app in CI; not verified against every real framework.
+
+## Manual (visible browser) login
+- Needs a screen: run AEGIS on your own computer. It cannot run on GitHub Actions or a headless server (AEGIS says so and continues without signed-in checks).
+- The login window waits 10 minutes for the green button. Closing the window or leaving the client's site before pressing it means no signed-in session.
+- Only cookies and storage of in-scope hosts are taken over; SSO sites visited during login (Google, Microsoft) are not scanned and their cookies are discarded.
+
+## Scope guard
+- Names are checked against private/non-public addresses when they are resolved (DNS-rebinding and cloud-metadata protection), and again on every redirect. A name whose answer changes between the check and the connection is a residual risk: for a hosted deployment also restrict outbound traffic at the firewall.

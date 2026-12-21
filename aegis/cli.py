@@ -52,12 +52,13 @@ def cmd_scan(a):
             key = re.sub(r"\W", "_", label.upper())
             pw = os.environ.get(f"AEGIS_PASS_{key}", "")
             ck = os.environ.get(f"AEGIS_COOKIE_{key}", "")
-            if not (pw or ck):
+            if not (pw or ck) and a.login_mode != "manual":          # manual login: the person logs in in a visible browser, no password here
                 if not sys.stdin.isatty():
                     print(f"REFUSED: set env AEGIS_PASS_{key} (or AEGIS_COOKIE_{key}) for account '{label}'. Passwords are never taken from the command line.", file=sys.stderr); return 2
                 pw = getpass.getpass(f"Password for test account '{label}' ({user}): ")
             accts.append(Account(label, user, pw, ck))
         auth_cfg = AuthConfig(accts, a.login_url or "", a.login_mode, user_selector=a.user_selector or "", pass_selector=a.pass_selector or "", submit_selector=a.submit_selector or "")
+        auth_cfg.allow_invalid_tls, auth_cfg.verify_url, auth_cfg.verify_text = a.allow_invalid_tls, a.verify_url or "", a.verify_text or ""
         if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
             print("REFUSED: give BOTH --user-selector and --pass-selector, or neither.", file=sys.stderr); return 2
     try:
@@ -172,7 +173,9 @@ def main(argv=None):
     s.add_argument("--js-crawl", action="store_true", help="Also explore JavaScript-built pages with a headless browser (needs: pip install playwright)")
     s.add_argument("--zap-active", action="store_true", help="ZAP full ACTIVE scan (attacks forms/parameters; needs --profile advanced --approve-advanced; use on a test copy)")
     s.add_argument("--accounts-authorised", action="store_true", help="Confirm the client supplied these accounts for testing")
-    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json", "browser"], default="form")
+    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json", "browser", "manual"], default="form")
+    s.add_argument("--verify-url", help="After login, this path/URL (e.g. /api/me) must answer 200 while signed in, or the login is NOT accepted"); s.add_argument("--verify-text", help="Text that the --verify-url answer must contain (e.g. the username)")
+    s.add_argument("--allow-invalid-tls", action="store_true", help="Allow signed-in testing on a site whose certificate does not verify (test copies only)")
     s.add_argument("--user-selector", help="Browser login: CSS selector of the username box, e.g. '#credential'"); s.add_argument("--pass-selector", help="Browser login: CSS selector of the password box, e.g. '#password'"); s.add_argument("--submit-selector", help="Browser login: CSS selector of the login button (optional)")
     s.set_defaults(f=cmd_scan)
     r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")

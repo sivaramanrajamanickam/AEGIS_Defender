@@ -433,3 +433,105 @@ def test_api_selector_validation(tmp_path, monkeypatch):
     assert c.post("/api/scans", json={**base, "user_selector": "#credential"}, headers=h).status_code == 400            # only one of the two
     r = c.post("/api/scans", json={**base, "user_selector": "#a", "pass_selector": "x<script>"}, headers=h)
     assert r.status_code == 400 and "CSS selector" in r.json()["detail"]
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_manual_login_person_logs_in_then_presses_button(jsapp, monkeypatch):
+    """Simulates the person: AEGIS opens the (here headless) browser, the 'person' types in the page and presses the green button.
+    AEGIS must take over the session without ever receiving a password."""
+    import asyncio as aio
+    from aegis.modules import jscrawl
+    monkeypatch.setenv("DISPLAY", ":0")
+    real = jscrawl._launch
+    seen = []
+
+    async def person(browser):
+        for _ in range(100):                                   # wait for AEGIS to open its page
+            await aio.sleep(0.2)
+            ctxs = browser.contexts
+            if ctxs and ctxs[0].pages and await ctxs[0].pages[0].query_selector("#p"):
+                break
+        page = browser.contexts[0].pages[0]
+        await page.fill("#u", "alice"); await page.fill("#p", "jspass-4Z!k"); await page.click("#go")
+        await page.wait_for_selector("text=Welcome", timeout=10000)
+        await page.click("#aegis-done")                        # the green button AEGIS injected
+
+    async def fake_launch(pw, headless=True):
+        b = await real(pw, headless=True)                      # the test box has no screen, so a headless one stands in
+        if not headless:                                       # manual login must ask for a VISIBLE window; only that launch gets the simulated person
+            seen.append("visible"); aio.ensure_future(person(b))
+        return b
+    monkeypatch.setattr(jscrawl, "_launch", fake_launch)
+    cfg = AuthConfig([Account("user")], jsapp + "/auth/login", "manual")
+    wa = run(jsapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 10, "max_depth": 2, "max_seconds": 40, "js": True})
+    sess = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert sess["ok"], sess["detail"]
+    assert "done by you" in sess["detail"]
+    assert seen == ["visible"]
+    assert any(p["value"].endswith("/dash") for p in wa.assets if p["type"] == "page" and p.get("as") == "logged in as user")
+    blob = json.dumps(wa.assets, default=str) + json.dumps([f.__dict__ for f in wa.findings], default=str)
+    assert "js-session-abc123" not in blob and "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9" not in blob
+
+
+@pytest.mark.skipif(not _have_browser(), reason="playwright not installed")
+def test_manual_login_refuses_without_a_screen(jsapp, monkeypatch):
+    import sys
+    if not sys.platform.startswith("linux"):
+        pytest.skip("screen check is Linux-only")
+    monkeypatch.delenv("DISPLAY", raising=False); monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    cfg = AuthConfig([Account("user")], jsapp + "/auth/login", "manual")
+    wa = run(jsapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": False})
+    sess = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert not sess["ok"] and "needs a screen" in sess["detail"]
+    assert any("NOT performed" in t for t in titles(wa))
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_identity_check_after_login(jsapp):
+    base = AuthConfig([Account("user", "alice", "jspass-4Z!k")], jsapp + "/auth/login", "browser", verify_url="/api/me", verify_text="alice")
+    wa = run(jsapp, profile="active_safe", auth_cfg=base, crawl={"enabled": False})
+    s = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert s["ok"] and "Identity check passed" in s["detail"]
+    wrong = AuthConfig([Account("user", "alice", "jspass-4Z!k")], jsapp + "/auth/login", "browser", verify_url="/api/me", verify_text="someone-else")
+    wa = run(jsapp, profile="active_safe", auth_cfg=wrong, crawl={"enabled": False})
+    s = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert not s["ok"] and "identity check failed" in s["detail"]
+    assert any("NOT performed" in t for t in titles(wa))                 # a failed identity check means no authenticated checks run
+
+
+def test_scope_refuses_names_that_resolve_to_private_addresses(monkeypatch):
+    import socket
+    from aegis.scope import ScopeError
+    answers = {"evil.test": "10.0.0.5", "meta.test": "169.254.169.254", "v6.test": "::ffff:127.0.0.1", "cgnat.test": "100.64.1.1", "good.test": "93.184.216.34"}
+    monkeypatch.setattr(socket, "getaddrinfo", lambda h, *a, **k: [(2, 1, 6, "", (answers[h], 0))])
+    auth = Authorisation("T", "Lab authorisation TEST-010 dns", time.time() + 3600, "active_safe")
+    g = ScopeGuard(Scope(include_hosts=list(answers)), auth)
+    for bad in ("evil.test", "meta.test", "v6.test", "cgnat.test"):
+        with pytest.raises(ScopeError, match="non-public"):
+            g.check_url(f"https://{bad}/x")
+    g.check_url("https://good.test/x")                                    # public answer: allowed
+    internal = ScopeGuard(Scope(include_hosts=["evil.test"], allow_private_ips=True), auth)
+    internal.check_url("https://evil.test/x")                             # operator explicitly allowed an internal test
+
+
+def test_login_refuses_invalid_certificate_unless_allowed(tmp_path):
+    import shutil, ssl, subprocess
+    if not shutil.which("openssl"):
+        pytest.skip("openssl missing")
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(crt), "-subj", "/CN=localhost", "-days", "1"], check=True, capture_output=True)
+    JsLogin.logins = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), JsLogin)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(str(crt), str(key))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"https://127.0.0.1:{srv.server_port}"
+    cfg = AuthConfig([Account("user", "alice", "jspass-4Z!k")], base + "/auth/login", "json")
+    wa = run(base, profile="active_safe", auth_cfg=cfg, crawl={"enabled": False})
+    s = next(a for a in wa.assets if a["type"] == "auth_session")
+    assert not s["ok"] and "certificate does not verify" in s["detail"] and JsLogin.logins == []     # nothing was sent
+    ok = AuthConfig([Account("user", "alice", "jspass-4Z!k")], base + "/api/login", "json", allow_invalid_tls=True)
+    wa = run(base, profile="active_safe", auth_cfg=ok, crawl={"enabled": False})
+    s = next(a for a in wa.assets if a["type"] == "auth_session")
+    srv.shutdown()
+    assert s["ok"] and len(JsLogin.logins) == 1

@@ -48,6 +48,12 @@ set "HAVE="
 set /p HAVE="  Did the client give you TEST login accounts? Type y to add them (Enter to skip): "
 if /i not "%HAVE%"=="y" exit /b 0
 echo.
+echo   Easiest and most reliable: YOU log in yourself in a Chrome window that AEGIS opens.
+echo   It works with CAPTCHA, MFA codes and unusual login pages, and AEGIS never sees your password.
+set "MAN="
+set /p MAN="  Log in yourself in a visible Chrome window? (y = yes, Enter = AEGIS types the password): "
+if /i "%MAN%"=="y" goto :manual_login
+echo.
 echo   AEGIS will log in once per account and browse the site as that user.
 echo   You will be asked for each password: typing is hidden and nothing is saved.
 echo   Two roles (for example user and admin) let AEGIS test whether one can reach the other's pages.
@@ -62,4 +68,18 @@ if defined L2 set /p U2="  Account 2 username or email: "
 if defined U2 set ACCT=%ACCT% --account "%L2%:%U2%"
 set /p LU="  Login page address (Enter = let AEGIS find it): "
 if defined LU set ACCT=%ACCT% --login-url "%LU%"
+exit /b 0
+
+:manual_login
+set "L1="
+set /p L1="  A short name for this login (e.g. user or admin) [user]: "
+if not defined L1 set "L1=user"
+set "LU="
+set /p LU="  Login page address (Enter = start on the home page): "
+set ACCT=--account "%L1%" --accounts-authorised --login-mode manual --js-crawl
+if defined LU set ACCT=%ACCT% --login-url "%LU%"
+echo.
+echo   When the scan reaches the login step, a Chrome window opens. Log in there as normal,
+echo   then press the GREEN button "AEGIS: I am logged in" at the bottom right. AEGIS does the rest.
+echo   Keep that window open until you press the button.
 exit /b 0
