@@ -307,7 +307,8 @@ class Engine:
         base = await self.call(im.ANON, {"method": "POST", "url": e["url"], "json": {uk: "aegis-nobody-" + secrets.token_hex(3), pk: "Wrong-" + secrets.token_hex(4)}})
         r = await self.call(im.ANON, {"method": "POST", "url": e["url"], "json": {uk: "aegis'" + secrets.token_hex(2), pk: "Wrong-" + secrets.token_hex(4)}})
         if r is not None and base is not None:
-            m = SQL_ERR.search(r.text[:300_000])
+            self.notes.append(f"login quote test: normal wrong login HTTP {base.status_code}, quote login HTTP {r.status_code} ({len(r.content)} bytes)")
+            m = SQL_ERR.search(r.text[:300_000]) or (SQL_ERR.search(r.content.decode('utf-8', 'ignore')[:300_000]))
             if m and not SQL_ERR.search(base.text[:300_000]):
                 self.add(f"probe:sqli-login:{urlparse(self._url(e['url'])).path}", f"The login '{uk}' field triggers a database error (possible SQL injection on login)", "critical", im.ANON, self._url(e["url"]),
                          f"A single quote inside the '{uk}' value made the login answer print a database error ({m.group(0)[:60]}); a normal wrong login did not. AEGIS did NOT try to bypass the login.",
