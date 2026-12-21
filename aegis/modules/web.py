@@ -409,8 +409,17 @@ class WebAuditor:
             self.findings += fs2
             pf += nf
             self.findings += await probes.header_probes(self, cl, res, label)
+            try:
+                self.findings += await _sc.idor_enumeration(self, cl, res, label)
+                self.findings += await _sc.action_verbs(self, cl, res)
+            except Exception as e:  # noqa: BLE001
+                self.details["param-probes"] = self.details.get("param-probes", "") + f" | enumeration checks failed: {type(e).__name__}"
             if label == "anonymous":
                 from . import seedchecks
+                try:
+                    self.findings += await seedchecks.known_cves(self, cl, res)
+                except Exception as e:  # noqa: BLE001
+                    self.details["param-probes"] = self.details.get("param-probes", "") + f" | known-CVE checks failed: {type(e).__name__}"
                 for fn in (seedchecks.anon_openapi, seedchecks.cors_paths, seedchecks.page_headers, seedchecks.sensitive_responses, seedchecks.post_throttle):
                     try:
                         self.findings += await (fn(self, cl, res) if fn is not seedchecks.post_throttle else fn(self, cl, res, label))

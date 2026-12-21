@@ -363,6 +363,39 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                                        evidence=f"A marker with quote and angle-bracket characters sent in '{fld['name']}' (POST, {label} session) came back unchanged.",
                                        impact="If the context allows script, an attacker can run JavaScript in a victim's browser.", remediation="HTML-encode output for its context; use auto-escaping templates; add a strict CSP."))
                 try:
+                    m1, m2 = secrets.token_hex(2), secrets.token_hex(2)
+                    for syn in ("{{3*13}}", "${3*13}", "<%= 3*13 %>"):
+                        rs = await send(f"{m1}{syn}{m2}")
+                        if rs is not None and f"{m1}39{m2}" in rs.text[:300_000]:
+                            out.append(Finding(title=f"Form field '{fld['name']}' is evaluated by a template engine (server-side template injection)", category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                               url=key, rule_id=f"probe:ssti:{urlparse(key).path}:{fld['name']}", confidence="high", verification=CONF, cwe=["CWE-1336", "CWE-94"],
+                                               evidence=f"Sending '{syn}' (arithmetic only) in '{fld['name']}' (POST, {label} session) made the page print the computed result between two markers.",
+                                               impact="Template injection normally leads to running any code on the server.", remediation="Never build a template from request text; pass values as data to a fixed template."))
+                            break
+                except ScopeError:
+                    raise
+                except Exception:
+                    pass
+                try:
+                    if re.search(r"(?i)xml|rss|feed|import|payload|document|opml|soap|svg", fld["name"]):
+                        tg = "AEGIS" + secrets.token_hex(3)
+                        rx = await send(f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "{tg}">]><r><a>&x;</a><title>&x;</title><name>&x;</name><item><title>&x;</title></item></r>')
+                        if rx is not None and tg in rx.text[:300_000] and "&x;" not in rx.text[:300_000]:
+                            ev = f"XML placed in the form field '{fld['name']}' (POST, {label} session) was parsed and its harmless internal entity expanded in the answer."
+                            conf, ver = "medium", LIKELY
+                            rf = await send('<?xml version="1.0"?><!DOCTYPE r [<!ENTITY y SYSTEM "file:///etc/passwd">]><r><a>&y;</a><title>&y;</title><name>&y;</name><item><title>&y;</title></item></r>')
+                            if rf is not None and PASSWD.search(rf.text[:300_000]):
+                                ev += " A second request with an external file entity returned a world-readable system file (only the fact is stored)."
+                                conf, ver = "high", CONF
+                            out.append(Finding(title=f"XML in form field '{fld['name']}' is parsed with entity expansion (XXE)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                               url=key, rule_id=f"probe:xxe:{urlparse(key).path}:{fld['name']}", confidence=conf, verification=ver, cwe=["CWE-611"], evidence=ev,
+                                               impact="Attackers can make the server read local files, call internal addresses or exhaust memory.",
+                                               remediation="Disable DTDs and external entities in the XML parser (defusedxml / FEATURE_SECURE_PROCESSING)."))
+                except ScopeError:
+                    raise
+                except Exception:
+                    pass
+                try:
                     pg2 = await aud.get(page, client=client)         # stored input: the marker sent above should now show up when the page (or the list page) is loaded again
                     if r is not None and pg2 is not None and "html" in pg2.headers.get("content-type", "") and probe in pg2.text[:600_000] and not any(f.rule_id == f"probe:reflect:{urlparse(key).path}:{fld['name']}" for f in out):
                         out.append(Finding(title=f"Form field '{fld['name']}' is stored and shown again without encoding (stored XSS)", category="injection", severity="high", asset=aud.host, source="aegis-probe",

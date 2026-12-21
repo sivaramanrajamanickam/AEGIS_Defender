@@ -199,7 +199,7 @@ async def post_throttle(aud, client, res, label="anonymous", tries=12) -> list[F
     return out
 
 
-COMMON_PARAMS = ["q", "search", "query", "s", "keyword", "id", "name", "page", "file", "path", "url", "redirect", "next", "return", "callback", "lang", "filter", "category", "cat", "sort", "type", "view", "template", "content", "message", "msg", "host", "domain", "ref", "src", "feed", "data", "code", "user", "order", "product", "item", "format", "to", "target"]
+COMMON_PARAMS = ["action", "q", "search", "query", "s", "keyword", "id", "name", "page", "file", "path", "url", "redirect", "next", "return", "callback", "lang", "filter", "category", "cat", "sort", "type", "view", "template", "content", "message", "msg", "host", "domain", "ref", "src", "feed", "data", "code", "user", "order", "product", "item", "format", "to", "target"]
 
 
 async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
@@ -222,7 +222,7 @@ async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
         have = set(res.params.get(k, ()))
         try:
             base = await aud.get(k, client=client)
-            if base is None or base.status_code >= 400 or "html" not in base.headers.get("content-type", "") + ("html" if base.text[:20].lstrip().startswith("<") else ""):
+            if base is None or base.status_code >= 500 or ("html" not in base.headers.get("content-type", "") and not base.text[:20].lstrip().startswith("<")):
                 continue
             found = 0
             for nm in COMMON_PARAMS:
@@ -233,7 +233,7 @@ async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
                 if r is None or r.status_code >= 500:
                     continue
                 echoed = tag in r.text[:300_000]
-                differs = abs(len(r.content) - len(base.content)) > 40 and r.status_code == base.status_code
+                differs = abs(len(r.content) - len(base.content)) > 40 or (r.status_code != base.status_code and r.status_code < 400 <= base.status_code)
                 if echoed or differs:
                     res.params[k].add(nm)
                     found += 1
@@ -243,3 +243,90 @@ async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
         except Exception:
             continue
     return added
+
+
+IDOR_PATH = re.compile(r"(?i)order|invoice|account|user|profile|ticket|booking|receipt|document|message|thread|wishlist|draft|download|export|report|track")
+IDOR_PARAM = re.compile(r"(?i)^(id|[a-z_]*_id|uid|oid|ref|number|no|order|invoice|ticket|booking|tracking_id)$")
+
+
+async def idor_enumeration(aud, client, res, label="anonymous") -> list[Finding]:
+    """Crawled links show an object-id parameter with several different values (order_tracking?id=ORD-1, ORD-2...) on a page about private-looking things:
+    check that each value answers with different, real content for THIS session. That is only a reason for a human to check ownership: AEGIS cannot know whose record it is."""
+    out = []
+    groups = {}
+    for u in res.pages:
+        from urllib.parse import parse_qsl
+        p = urlparse(u)
+        if not IDOR_PATH.search(p.path):
+            continue
+        for k, v in parse_qsl(p.query):
+            if IDOR_PARAM.match(k):
+                groups.setdefault((p.path, k), set()).add(v)
+    for (path, k), vals in groups.items():
+        if len(vals) < 2:
+            continue
+        bodies = {}
+        for v in sorted(vals)[:4]:
+            r = await aud.get(f"{aud.base}{path}?{k}={v}", client=client)
+            if r is not None and r.status_code == 200 and len(r.content) > 50 and not re.search(r"(?i)type=[\"']?password", r.text[:100_000]):
+                bodies[v] = r.text[:100_000]
+        if len(bodies) >= 2 and len({b for b in bodies.values()}) >= 2:
+            out.append(_mk(aud, f"{path}: different records are returned for different '{k}' values ({label} session) - check who may read them", "medium", aud.base + path, f"access:idor-enum:{path}:{k}",
+                           f"{len(bodies)} different values of '{k}' ({', '.join(sorted(bodies)[:4])}) each returned a 200 page with different content. AEGIS cannot tell whose records they are.", conf="low", ver=V.NEEDS_MANUAL.value, cwe=["CWE-639"], cat="access-control",
+                           impact="If these records belong to different customers, anyone can read them by changing the number or reference (insecure direct object reference).",
+                           fix="Check on the server that the record belongs to the signed-in user (or the user's organisation) for every read, edit and delete; use unguessable IDs as a second layer, not the only one."))
+    return out
+
+
+ACTION_NAMES = re.compile(r"(?i)^(action|op|do|cmd|mode|method|fn|func|act|what|page)$")
+READ_VERBS = ["secrets", "config", "configuration", "debug", "info", "env", "settings", "keys", "users", "status", "version", "dump", "admin", "list"]
+
+
+async def action_verbs(aud, client, res) -> list[Finding]:
+    """API-like pages with an 'action' style parameter: try harmless READ verbs only (no create/delete/update words) and look for secrets in the answer."""
+    out = []
+    for base, names in list(res.params.items()):
+        k = base.split("?")[0]
+        if "action" not in {n.lower() for n in names} and not any(ACTION_NAMES.match(n) for n in names):
+            continue
+        nm = next(n for n in names if ACTION_NAMES.match(n))
+        for verb in READ_VERBS:
+            r = await aud.get(f"{k}?{nm}={verb}", client=client)
+            if r is None or r.status_code != 200:
+                continue
+            body = r.text[:100_000]
+            if "json" in r.headers.get("content-type", "") or body.lstrip().startswith(("{", "[")):
+                if apiexpo.SENSITIVE_KEY.search(body) or re.search(r"(?i)\"(db_?(pass|user|host)|secret|api_?key|private_?key|jwt)", body):
+                    out.append(_mk(aud, f"{urlparse(k).path}?{nm}={verb} returns secrets or configuration without signing in", "high", f"{k}?{nm}={verb}", f"api:sensitive:{urlparse(k).path}:{nm}={verb}",
+                                   f"GET {urlparse(k).path}?{nm}={verb} -> 200 JSON containing secret-looking fields (values not stored).", conf="medium", ver=LIKELY, cwe=["CWE-200", "CWE-306"], cat="api-exposure",
+                                   impact="Keys, passwords or internal settings are readable by anyone.", fix="Remove the debug/config actions from production or require an administrator session; never return secret values."))
+    return out
+
+
+async def known_cves(aud, client, res) -> list[Finding]:
+    """A few high-impact, well-known flaws with a safe, read-only check each (no code is run; only the existence of a world-readable file or page is proved)."""
+    out = []
+    import httpx
+    from . import probes as _pr
+    host = aud.base
+    # Apache 2.4.49 / 2.4.50 path traversal (CVE-2021-41773 / CVE-2021-42013): ask for /etc/passwd through an encoded dot-segment under an alias directory
+    for alias in ("/icons/", "/cgi-bin/", "/assets/"):
+        for enc, cve in ((".%2e", "CVE-2021-41773"), (".%%32%65", "CVE-2021-42013")):
+            url = f"{host}{alias}{(enc + '/') * 5}etc/passwd"
+            try:
+                aud.g.check_url(host + alias)
+                await aud.g.throttle()
+                req = client.build_request("GET", httpx.URL(url))
+                r = await client.send(req, follow_redirects=False)
+            except Exception:
+                continue
+            if r.status_code == 200 and _pr.PASSWD.search(r.text[:100_000]):
+                out.append(_mk(aud, f"Web server is vulnerable to path traversal ({cve})", "critical", host + alias, f"cve:{cve}",
+                               f"A request using an encoded dot-segment under {alias} returned the content of a world-readable system file (only the fact is stored).", cwe=["CWE-22"], cat="vulnerable-component",
+                               impact="Anyone can read files on the server and, if CGI is enabled, usually run commands (Apache 2.4.49/2.4.50).", fix="Upgrade Apache httpd to 2.4.51 or newer and make sure 'Require all denied' covers the root directory."))
+    for pth, name, cve, sev in (("/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "PHPUnit test runner reachable from the internet", "CVE-2017-9841", "critical"),):
+        r = await aud.get(host + pth, client=client)
+        if r is not None and r.status_code in (200, 500) and "html" not in r.headers.get("content-type", "") and len(r.text) < 2000 and r.status_code != 404:
+            out.append(_mk(aud, name + f" ({cve})", sev, host + pth, f"cve:{cve}", f"GET {pth} -> HTTP {r.status_code} (the file exists and is executable by the web server; nothing was sent to it).",
+                           conf="medium", ver=LIKELY, cwe=["CWE-94"], cat="vulnerable-component", impact="Old PHPUnit versions run any PHP code sent to this file: full takeover.", fix="Delete the vendor/phpunit folder from production (install dev dependencies only on developer machines) or block /vendor in the web server."))
+    return out
