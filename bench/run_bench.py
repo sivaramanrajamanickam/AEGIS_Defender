@@ -157,6 +157,11 @@ def main(kind, base):
     for a in wa.assets:
         if a["type"] == "auth_session":
             print(f"  LOGIN [{a['value']}] ok={a['ok']}: {str(a['detail'])[:400]}")
+    if os.environ.get("BENCH_DEBUG", "1") == "1":
+        from aegis.modules import probes as _p
+        for lab_, (_s, r_) in wa._auth.items():
+            print(f"  DEBUG [{lab_}] probe targets: " + ", ".join(f"{u.split('//',1)[-1][:70]}|{k}" for u, k in _p.targets(r_)))
+            print(f"  DEBUG [{lab_}] GET forms: " + ", ".join(f"{f['action_url'][-40:]}({','.join(x['name'] for x in f['inputs'] if x['name'])})" for f in r_.forms if f['method'] == 'get')[:900])
     print("\nFINDINGS (severity / verification / rule / title):")
     for f in sorted(wa.findings, key=lambda f: (order.get(f.severity, 5), f.rule_id)):
         print(f"  {f.severity:8} {str(f.verification):13} {f.rule_id[:60]:60} {f.title[:110]}")
