@@ -100,7 +100,7 @@ def nodegoat(base):
         print(f"[setup] signup {n}: HTTP {r.status_code} {err[:2]}")
         accts.append(Account(n, u, pw))
     cfg = AuthConfig(accts, base + "/login", "form", write_approved=True)
-    expect = [("session cookie without HttpOnly/Secure", r"cookie:"), ("security headers missing", r"^hdr:"), ("other users' allocations readable (IDOR /allocations/<id>)", r"access:.*allocations|bola"),
+    expect = [("session cookie without HttpOnly/Secure", r"cookie:"), ("security headers missing", r"^hdr:"), ("other users' allocations readable (IDOR /allocations/<id>)", r"auth:cross:.*allocations|access:.*allocations|bola"),
               ("SSRF through /research?url=", r"ssrf:probe:/research"), ("reflected input / XSS", r"probe:reflect"), ("no CSRF protection", r"csrf"),
               ("signed-in area was assessed", r"cache-control|auth:cache|cookie:")]
     return cfg, expect

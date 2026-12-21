@@ -26,6 +26,16 @@ jobs:
         run: |
           docker run -d --name dvwa -p 127.0.0.1:8081:80 vulnerables/web-dvwa
           for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:8081/login.php && break; sleep 3; done
+      - name: Raw evidence (own throw-away container)
+        run: |
+          J=/tmp/j; curl -s -c $J -D /tmp/h1 http://127.0.0.1:8081/login.php -o /tmp/l.html; grep -i set-cookie /tmp/h1
+          T=$(grep -o "user_token' value='[0-9a-f]*" /tmp/l.html | cut -d"'" -f3)
+          curl -s -b $J -c $J -o /dev/null -d "username=admin&password=password&Login=Login&user_token=$T" http://127.0.0.1:8081/login.php
+          curl -s -b $J -o /dev/null -w "security cookie sent: %{http_code}\n" http://127.0.0.1:8081/vulnerabilities/sqli/
+          echo "--- sqli form"; curl -s -b $J http://127.0.0.1:8081/vulnerabilities/sqli/ | grep -i -E "<form|<input" | head -5
+          echo "--- sqli quote"; curl -s -b $J -G --data-urlencode "id=1'" --data-urlencode "Submit=Submit" http://127.0.0.1:8081/vulnerabilities/sqli/ | grep -i -E "error|syntax" | head -3
+          echo "--- xss_r form"; curl -s -b $J http://127.0.0.1:8081/vulnerabilities/xss_r/ | grep -i -E "<form|<input" | head -4
+          echo "--- xss_r reflect"; curl -s -b $J -G --data-urlencode "name=aegisx\"'<q>" http://127.0.0.1:8081/vulnerabilities/xss_r/ | grep -i aegisx | head -2
       - run: python -m bench.run_bench dvwa http://127.0.0.1:8081
   nodegoat:
     runs-on: ubuntu-latest
@@ -42,6 +52,11 @@ jobs:
           docker compose up -d --build
           for i in $(seq 1 80); do curl -sf -o /dev/null http://127.0.0.1:4000/login && break; sleep 5; done
           docker ps --format '{{.Names}} {{.Ports}}'
+      - name: Raw evidence (own throw-away container)
+        run: |
+          curl -s -D - -o /tmp/l http://127.0.0.1:4000/login | grep -i set-cookie
+          echo "--- signup form fields"; curl -s http://127.0.0.1:4000/signup | grep -i -o -E "<input[^>]*>" | head -8
+          echo "--- research page (no login)"; curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" http://127.0.0.1:4000/research
       - run: python -m bench.run_bench nodegoat http://127.0.0.1:4000
       - if: failure()
         run: cd /tmp/nodegoat && docker compose logs --tail 40 2>&1 | head -80

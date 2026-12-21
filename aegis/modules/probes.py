@@ -154,7 +154,16 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                         break
             if lst and URL_PARAM.search(name):
                 tok = "aegis-" + secrets.token_hex(4)
-                await aud.get(_with(url, name, f"http://127.0.0.1:{lst.port}/{tok}"), client=client)
+                su = _with(url, name, f"http://127.0.0.1:{lst.port}/{tok}")
+                aud.g.check_url(su.split("?")[0])
+                await aud.g.throttle()
+                was = client.follow_redirects
+                client.follow_redirects = False                  # a redirect to our address is an open redirect, not SSRF: only the SERVER itself may reach the listener
+                try:
+                    await client.get(su, follow_redirects=False)
+                except Exception:
+                    pass
+                client.follow_redirects = was
                 if any(tok in h for h in lst.hits):
                     out.append(Finding(title=f"Parameter '{name}' makes the server fetch any address (SSRF)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
                                        url=url.split("?")[0], rule_id=f"ssrf:probe:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-918"],
