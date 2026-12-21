@@ -184,7 +184,8 @@ def _nua(items, creds=None, login=""):
 
 
 def nua1(base):
-    return AuthConfig([], "", "form", write_approved=True), _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (post view, path parameter)", r"probe:sqli:/post"), ("reflected XSS", r"probe:reflect"), ("stored XSS", r"probe:stored"),
+    # two ordinary users from the lab's own seed file (a throw-away container); the README publishes no account for this lab
+    return AuthConfig([Account("sarah", "sarah_dev", "password123"), Account("mike", "mike_cloud", "password123")], base + "/login", "form", write_approved=True), _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (post view, path parameter)", r"probe:sqli:/post"), ("reflected XSS", r"probe:reflect"), ("stored XSS", r"probe:stored"),
         ("SSTI (preview)", r"probe:ssti:/preview"), ("SSTI (404 page)", r"probe:ssti:.*message"), ("IDOR (draft posts)", r"access:.*(post|draft)"), ("IDOR (preferences API)", r"access:.*preferences|bola.*preferences"),
         ("XXE (import)", r"probe:xxe:/import"), ("XXE (RSS)", r"probe:xxe:.*rss|ssrf:probe:/rss"), ("path traversal (static)", r"probe:traversal:/static"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"),
         ("git folder exposed", r"\.git"), ("debug page exposed", r"/admin/debug"), ("SSRF (webhook)", r"ssrf:probe:/api/webhook"), ("SSRF (image proxy)", r"ssrf:probe:/api/image-proxy"),
