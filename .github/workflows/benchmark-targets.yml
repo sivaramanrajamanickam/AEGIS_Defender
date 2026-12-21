@@ -22,7 +22,7 @@ jobs:
         run: |
           curl -s -D - -X POST http://127.0.0.1:3000/rest/user/login -H 'Content-Type: application/json' -d '{"email":"aegis'"'"'x1","password":"Wrong-1"}' | grep -a -i -o -E '.{0,60}(sqlite|sequelize|error:).{0,120}' | head -8; echo
       - name: AEGIS vs Juice Shop
-        run: python bench/run_bench.py juice http://127.0.0.1:3000
+        run: python -m bench.run_bench juice http://127.0.0.1:3000
   crapi:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -44,6 +44,6 @@ jobs:
           for u in /.env /workshop/api/shop/orders/1 /workshop/api/shop/orders/987654321 /nonexistent-aegis-page; do
             echo "=== GET $u (no login)"; curl -s -D - -o /tmp/b http://127.0.0.1:8888$u | head -6; head -c 160 /tmp/b; echo; done
       - name: AEGIS vs crAPI
-        run: python bench/run_bench.py crapi http://127.0.0.1:8888
+        run: python -m bench.run_bench crapi http://127.0.0.1:8888
       - if: failure()
         run: cd /tmp/crapi && docker compose logs --tail 40 2>&1 | head -120

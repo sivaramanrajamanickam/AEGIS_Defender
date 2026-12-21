@@ -59,8 +59,51 @@ def targets(res, cap=40):
     return out[:cap]
 
 
+FILE_PARAM = re.compile(r"(?i)(file|page|path|include|template|doc|document|folder|dir|load|read|view|inc|lang|module|name)")
+URL_PARAM = re.compile(r"(?i)(^|_)(url|uri|link|src|source|target|dest|site|feed|image|img|fetch|callback|host|domain)($|_)")
+PASSWD = re.compile(r"root:[x*!]?:0:0:")
+WININI = re.compile(r"(?i)\[(fonts|extensions|mci extensions)\]")
+TRAVERSALS = ["../../../../../../../../etc/passwd", "....//....//....//....//....//....//....//....//etc/passwd", "/etc/passwd", "../../../../../../../../windows/win.ini"]
+
+
+class _Listener:
+    """Loopback-only listener used to prove a server-side request (SSRF) against a target that runs on this same machine."""
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        self.hits: list[str] = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"aegis")
+
+            def log_message(self, *a):
+                pass
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
 async def run(aud, client, res, label="anonymous", cap=40) -> list[Finding]:
     out: list[Finding] = []
+    local = aud.host in ("127.0.0.1", "localhost", "::1")
+    lst = _Listener() if local else None
+    try:
+        return await _run(aud, client, res, label, cap, out, lst)
+    finally:
+        if lst:
+            lst.close()
+
+
+async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
     for url, name in targets(res, cap):
         canary = "aegis" + secrets.token_hex(3)
         try:
@@ -85,6 +128,37 @@ async def run(aud, client, res, label="anonymous", cap=40) -> list[Finding]:
                                        evidence=f"Appending a single quote to '{name}' made the page print a database error ({m.group(0)[:60]}). The unmodified request did not.",
                                        impact="An attacker may read or change the database.",
                                        remediation="Use parameterised queries / prepared statements for every database call; never build SQL by string concatenation. Hide database errors from users."))
+            if FILE_PARAM.search(name):
+                for val in TRAVERSALS:
+                    r = await aud.get(_with(url, name, val), client=client)
+                    if r is not None and (PASSWD.search(r.text[:300_000]) or WININI.search(r.text[:300_000])) and not PASSWD.search(base_txt):
+                        out.append(Finding(title=f"Parameter '{name}' reads files outside its folder (path traversal / file inclusion)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                           url=url.split("?")[0], rule_id=f"probe:traversal:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-22"],
+                                           evidence=f"Sending '{val}' in '{name}' made the page return the content of a system file (a harmless, world-readable one). Only the fact is stored, not the content.",
+                                           impact="Attackers can read configuration files, source code and secrets on the server, and may reach code execution.",
+                                           remediation="Never use a request value as a file name. Map allowed values to files with a fixed list, reject '..' and absolute paths, and run the app with minimal file permissions."))
+                        break
+            if not re.fullmatch(r"(?i)(submit|login|btn|button|action|token|user_token)", name):
+                tag = "AEGIS" + secrets.token_hex(2)
+                orig_v = dict(parse_qsl(urlparse(url).query, keep_blank_values=True)).get(name, "1")
+                for sep in (";", "|", "&&"):
+                    r = await aud.get(_with(url, name, f"{orig_v}{sep}echo {tag}$((6*7))"), client=client)
+                    if r is not None and f"{tag}42" in r.text[:300_000]:
+                        out.append(Finding(title=f"Parameter '{name}' runs operating-system commands (command injection)", category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                           url=url.split("?")[0], rule_id=f"probe:cmdi:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-78"],
+                                           evidence=f"Adding '{sep}echo <marker>$((6*7))' to '{name}' made the page print the marker followed by 42, which only a shell computes. Nothing else was run.",
+                                           impact="An attacker can run any command on the server: full takeover.",
+                                           remediation="Never pass request values to a shell. Use the language's library functions or an argument list without a shell, and validate the value against a strict allow-list."))
+                        break
+            if lst and URL_PARAM.search(name):
+                tok = "aegis-" + secrets.token_hex(4)
+                await aud.get(_with(url, name, f"http://127.0.0.1:{lst.port}/{tok}"), client=client)
+                if any(tok in h for h in lst.hits):
+                    out.append(Finding(title=f"Parameter '{name}' makes the server fetch any address (SSRF)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                       url=url.split("?")[0], rule_id=f"ssrf:probe:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-918"],
+                                       evidence=f"AEGIS' own listener on this machine received a request caused by '{name}' (token matched).",
+                                       impact="Attackers can make your server call internal services, cloud metadata addresses and other hosts that are hidden from the internet.",
+                                       remediation="Fetch only addresses from a fixed allow-list, resolve the host first and refuse private/loopback/link-local ranges, disable redirects, and place the fetcher in a network zone without access to internal systems."))
             if REDIRECT_PARAM.match(name):
                 client.follow_redirects = False
                 aud.g.check_url(_with(url, name, EXTERNAL).split("?")[0])

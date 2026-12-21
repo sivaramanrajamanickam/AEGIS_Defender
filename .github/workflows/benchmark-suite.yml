@@ -1,0 +1,62 @@
+name: Benchmark AEGIS - more training targets and the negative suite
+# DVWA, OWASP NodeGoat, OWASP WebGoat and the sample lab (planted flaws + fixed copy). All are throw-away containers bound to the runner's own 127.0.0.1.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab-negative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - run: python -m bench.run_bench lab
+  dvwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start DVWA
+        run: |
+          docker run -d --name dvwa -p 127.0.0.1:8081:80 vulnerables/web-dvwa
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:8081/login.php && break; sleep 3; done
+      - run: python -m bench.run_bench dvwa http://127.0.0.1:8081
+  nodegoat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start NodeGoat
+        run: |
+          git clone --depth 1 https://github.com/OWASP/NodeGoat /tmp/nodegoat && cd /tmp/nodegoat
+          sed -i 's/"4000:4000"/"127.0.0.1:4000:4000"/; s/- 4000:4000/- 127.0.0.1:4000:4000/' docker-compose.yml || true
+          docker compose up -d --build
+          for i in $(seq 1 80); do curl -sf -o /dev/null http://127.0.0.1:4000/login && break; sleep 5; done
+          docker ps --format '{{.Names}} {{.Ports}}'
+      - run: python -m bench.run_bench nodegoat http://127.0.0.1:4000
+      - if: failure()
+        run: cd /tmp/nodegoat && docker compose logs --tail 40 2>&1 | head -80
+  webgoat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start WebGoat
+        run: |
+          docker run -d --name webgoat -p 127.0.0.1:8080:8080 -e TZ=UTC webgoat/webgoat
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:8080/WebGoat/login && break; sleep 4; done
+      - run: python -m bench.run_bench webgoat http://127.0.0.1:8080
+      - if: failure()
+        run: docker logs --tail 40 webgoat

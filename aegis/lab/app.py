@@ -41,6 +41,9 @@ LAB_FLAWS = {
     "access:mass-assignment:registration": "POST /api/register accepts the 'role' field (anyone can register as admin)",
     "dirlist:/ftp": "/ftp/ is a browsable folder listing",
     "cors:wildcard": "Access-Control-Allow-Origin: * on every answer",
+    "probe:traversal": "/view?file= returns files outside its folder",
+    "probe:cmdi": "/ping?host= passes the value to a shell",
+    "ssrf:probe": "/preview?url= makes the server fetch any address",
     "xss:runtime": "/search reflects input unescaped; /dom writes the URL fragment into the page (DOM-XSS)",
 }
 
@@ -70,7 +73,7 @@ class State:
 
 
 HOME = """<!doctype html><html><head><title>AEGIS sample school lab (SAMPLE DATA)</title></head><body>
-<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a></p>
+<h1>Sample school records (lab)</h1><p>Invented data. <a href="/search?q=hello">search</a> <a href="/dom">dom page</a> <a href="/go?next=/">go</a> <a href="/view?file=notes.txt">view</a> <a href="/ping?host=localhost">ping</a> <a href="/preview?url=http://example.invalid/">preview</a></p>
 <pre id="out">loading...</pre>
 <script>
 const T=localStorage.getItem('token');const H=T?{Authorization:'Bearer '+T}:{};
@@ -231,6 +234,24 @@ def make_handler(st: State):
             if p == "/search" and m == "GET":
                 s = q.get("q", [""])[0]
                 return self._send(200, f"<html><body>Results for: {html.escape(s) if secure else s}</body></html>", "text/html")   # FLAW: reflected XSS
+            if p == "/view" and m == "GET":
+                f = q.get("file", [""])[0]
+                if secure or not re.search(r"(\.\./|^/)", f): return self._send(200, "<html><body>Lab notes: nothing to see.</body></html>", "text/html")
+                return self._send(200, "<pre>root:x:0:0:root:/root:/bin/sh</pre>", "text/html")             # FLAW: path traversal (simulated file content)
+            if p == "/ping" and m == "GET":
+                h = q.get("host", [""])[0]
+                mm = None if secure else re.search(r"echo\s+(\S+?)\$\(\((\d+)\*(\d+)\)\)", h)       # FLAW: value reaches a (simulated) shell
+                out = f"{mm.group(1)}{int(mm.group(2)) * int(mm.group(3))}" if mm else "pong"
+                return self._send(200, f"<html><body><pre>{html.escape(out)}</pre></body></html>", "text/html")
+            if p == "/preview" and m == "GET":
+                u = q.get("url", [""])[0]
+                if not secure and u.startswith("http://127.0.0.1"):                                       # FLAW: server fetches any address (only loopback is really contacted in the lab)
+                    try:
+                        import urllib.request
+                        urllib.request.urlopen(u, timeout=3).read(100)  # nosec B310 - lab only, http://127.0.0.1 prefix checked above
+                    except Exception:
+                        pass
+                return self._send(200, "<html><body>preview done</body></html>", "text/html")
             if p == "/go" and m == "GET":
                 nxt = q.get("next", ["/"])[0]
                 if secure and not re.match(r"^/(?!/)", nxt): nxt = "/"

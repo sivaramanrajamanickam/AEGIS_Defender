@@ -73,7 +73,7 @@ def test_matrix_evidence_and_no_secrets_stored(vuln):
 
 def test_without_write_approval_nothing_is_changed():
     wa, srv = scan("vulnerable", write=False, js=False)
-    assert not any(x.startswith(("access:write-bola", "access:delete-bola", "access:mass-assignment", "access:csrf", "ssrf:", "auth:enumeration")) for x in rules(wa))
+    assert not any(x.startswith(("access:write-bola", "access:delete-bola", "access:mass-assignment", "access:csrf", "ssrf:callback", "auth:enumeration")) for x in rules(wa))
     assert any(x.startswith("access:bola-confirmed") for x in rules(wa))                 # read-only matrix still runs
     assert srv.state.docs[3]["title"].startswith("Parent contact") and srv.state.users[1]["role"] == "user"
 
@@ -89,3 +89,14 @@ def test_manifest_must_say_disposable():
     srv.shutdown()
     assert not any(x.startswith(("access:write-bola", "access:delete-bola")) for x in rules(wa))
     assert srv.state.docs.get(3) is not None
+
+
+def test_lab_new_probe_flaws_found_and_not_on_fixed_app():
+    from aegis.lab.selftest import scan_lab
+    vuln, _ = scan_lab("vulnerable", js=False)
+    sec, _ = scan_lab("secure", js=False)
+    v = [f.rule_id for f in vuln.findings]
+    s = [f.rule_id for f in sec.findings]
+    for k in ("probe:traversal", "probe:cmdi", "ssrf:probe"):
+        assert any(x.startswith(k) for x in v), k
+        assert not any(x.startswith(k) for x in s), k

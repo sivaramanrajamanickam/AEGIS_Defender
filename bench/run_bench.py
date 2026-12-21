@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -71,8 +72,79 @@ def crapi(base):
     return cfg, expect
 
 
+def dvwa(base):
+    """DVWA (vulnerables/web-dvwa image, security level low). AEGIS must log in with its own form login (CSRF token field included)."""
+    c = httpx.Client(base_url=base, timeout=30, follow_redirects=True)
+    try:
+        t = re.search(r"user_token' value='([0-9a-f]+)'", c.get("/setup.php").text)
+        r = c.post("/setup.php", data={"create_db": "Create / Reset Database", **({"user_token": t.group(1)} if t else {})})
+        print(f"[setup] DVWA database create: HTTP {r.status_code}")
+    except Exception as e:
+        print("[setup] DVWA setup failed:", e)
+    cfg = AuthConfig([Account("admin", "admin", "password")], base + "/login.php", "form")
+    expect = [("SQL injection (/vulnerabilities/sqli id)", r"probe:sqli:/vulnerabilities/sqli"), ("reflected XSS (/vulnerabilities/xss_r name)", r"probe:reflect:/vulnerabilities/xss_r"),
+              ("file inclusion / path traversal (/vulnerabilities/fi page)", r"probe:traversal:/vulnerabilities/fi"), ("command injection (/vulnerabilities/exec)", r"probe:cmdi:/vulnerabilities/exec"),
+              ("session cookie without HttpOnly", r"cookie:.*httponly|HttpOnly"), ("security headers missing", r"^hdr:"), ("signed-in area was assessed", r"cache-control|auth:cache|cookie:"),
+              ("config / docs / phpinfo exposed", r"exposed:|dirlist"), ("CSRF (no token on state-changing pages)", r"csrf")]
+    return cfg, expect
+
+
+def nodegoat(base):
+    """OWASP NodeGoat: sign up two users with the app's own form, then scan signed in with AEGIS' own form login."""
+    accts = []
+    for n in ("alice", "bob"):
+        u, pw = f"{n}{uuid.uuid4().hex[:5]}", "Bench#" + uuid.uuid4().hex[:8] + "a"
+        r = httpx.post(base + "/signup", data={"userName": u, "firstName": n, "lastName": "Bench", "password": pw, "verify": pw, "email": f"{u}@bench.test"}, timeout=30, follow_redirects=False)
+        print(f"[setup] signup {n}: HTTP {r.status_code}")
+        accts.append(Account(n, u, pw))
+    cfg = AuthConfig(accts, base + "/login", "form")
+    expect = [("session cookie without HttpOnly/Secure", r"cookie:"), ("security headers missing", r"^hdr:"), ("other users' allocations readable (IDOR /allocations/<id>)", r"access:.*allocations|bola"),
+              ("SSRF through /research?url=", r"ssrf:probe:/research"), ("reflected input / XSS", r"probe:reflect"), ("no CSRF protection", r"csrf"),
+              ("signed-in area was assessed", r"cache-control|auth:cache|cookie:")]
+    return cfg, expect
+
+
+def webgoat(base):
+    """OWASP WebGoat: register one user, scan signed in. Most lessons need interactive POST steps, so the checklist is small and honest."""
+    u, pw = "bench" + uuid.uuid4().hex[:6], "Bench#" + uuid.uuid4().hex[:8]
+    r = httpx.post(base + "/WebGoat/register.mvc", data={"username": u, "password": pw, "matchingPassword": pw, "agree": "agree"}, timeout=60, follow_redirects=False)
+    print(f"[setup] WebGoat register: HTTP {r.status_code}")
+    cfg = AuthConfig([Account("user", u, pw)], base + "/WebGoat/login", "form")
+    expect = [("security headers missing", r"^hdr:"), ("session cookie flags", r"cookie:"), ("signed-in area was assessed", r"cache-control|auth:cache|cookie:|auth:")]
+    return cfg, expect
+
+
+def lab_negative():
+    """Negative suite: planted flaws in the sample lab (vulnerable mode) and the same app fixed (secure mode). Here the ground truth is complete, so precision is real."""
+    from aegis.lab.selftest import scan_lab
+    from aegis.lab.app import LAB_FLAWS
+    from bench import scoring
+    vuln, _ = scan_lab("vulnerable")
+    sec, _ = scan_lab("secure")
+    vr, sr = [f.rule_id for f in vuln.findings], [f.rule_id for f in sec.findings]
+    res = [(k, any(x.startswith(k) for x in vr)) for k in LAB_FLAWS]
+    # a false alarm = the fixed app is reported with one of the planted flaw families. Other findings on it (plain http, no rate limit, missing headers...) are true statements about the lab, not false alarms.
+    bad = [f for f in sec.findings if any(f.rule_id.startswith(k) for k in LAB_FLAWS)]
+    fp = len(bad)
+    other = [f for f in sec.findings if f not in bad and f.severity in ("critical", "high", "medium")]
+    for f in other:
+        print("  note (true observation on the fixed lab, not counted as false alarm):", f.severity, f.rule_id)
+    for k, ok in res:
+        print(f"  {'FOUND ' if ok else 'missed'}  {k}")
+    sc = scoring.score(res, fp)
+    scoring.show(sc, "lab (vulnerable) + lab (fixed, negative suite)")
+    for f in bad:
+        print("  FALSE ALARM on the fixed app:", f.severity, f.rule_id)
+    for line in scoring.regress("lab", dict(res)):
+        print("  " + line)
+    print("RESULT-JSON " + json.dumps({"target": "lab", "found": dict(res), "metrics": sc}))
+    return 0 if fp == 0 and all(ok for _, ok in res) else 1
+
+
 def main(kind, base):
-    cfg, expect = {"juice": juice, "crapi": crapi}[kind](base)
+    if kind == "lab":
+        return lab_negative()
+    cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat}[kind](base)
     t0 = time.time()
     wa = asyncio.run(WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 40, "max_depth": 3, "max_seconds": 150, "js": True}, auth_cfg=cfg).run())
     print(f"\n===== AEGIS vs {kind} ({base}) - {time.time() - t0:.0f}s, {len(wa.findings)} findings =====")
@@ -90,6 +162,18 @@ def main(kind, base):
         hits += ok
         print(f"  {'FOUND ' if ok else 'missed'}  {name}")
     print(f"\n  SCORE: {hits}/{len(expect)} of the listed known weaknesses were reported (this list is NOT all of the target's flaws)")
+    from bench import scoring
+    res = [(n, any(re.search(rx, f.rule_id + " " + f.title + " " + f.url + " " + (f.evidence or ""), re.I) for f in wa.findings)) for n, rx in expect]
+    scoring.show(scoring.score(res), kind)
+    for line in scoring.regress(kind, dict(res)):
+        print("  " + line)
+    covered = [f for f in wa.findings if f.severity in ("critical", "high") and not any(re.search(rx, f.rule_id + " " + f.title + " " + f.url, re.I) for _, rx in expect)]
+    print(f"  unclassified high/critical findings (need a human look, NOT called false positives): {len(covered)}")
+    for f in covered[:12]:
+        print(f"      {f.severity:8} {f.rule_id[:70]}")
+    os.makedirs("bench-out", exist_ok=True)
+    json.dump({"target": kind, "found": dict(res), "metrics": scoring.score(res)}, open(f"bench-out/{kind}.json", "w"), indent=1)
+    print("RESULT-JSON " + json.dumps({"target": kind, "found": dict(res)}))
     from aegis.remediation import guide_for
     print("\nHOW TO FIX (first steps, per reported item):")
     shown = set()
@@ -111,4 +195,4 @@ def main(kind, base):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2].rstrip("/")))
+    sys.exit(main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").rstrip("/")))
