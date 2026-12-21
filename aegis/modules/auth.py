@@ -650,6 +650,8 @@ def _judge(s: Session, post_resp, land, home, login_page) -> tuple[bool, str]:
         return True, "login accepted (session cookie issued and a log-out control is now visible)"
     if cookies_changed and not _pick_login_form(crawler.parse_html(home.text[:300_000]).forms if home is not None else []):
         return True, "login probably accepted (new session cookie, no login form shown) - no log-out control seen to confirm"
+    if logout_seen and not _pick_login_form(crawler.parse_html(home.text[:300_000]).forms if home is not None else []) and not still_login:
+        return True, "login accepted (a log-out control is visible and the login form is gone). The session identifier was NOT renewed by the login (session fixation risk)."
     return False, "could not confirm the login worked (no new session cookie or no signed-in page). Authenticated checks were NOT run for this account."
 
 
