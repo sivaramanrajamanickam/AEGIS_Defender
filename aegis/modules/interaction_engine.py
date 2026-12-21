@@ -121,6 +121,9 @@ class Engine:
                 ok = self.allowed(r)
                 exp = M.may_read(who, res)
                 row[who] = ("allowed" if ok else "denied") + ("" if ok == exp else "  <-- UNEXPECTED")
+                if ok and not exp and await self._catch_all(who, res, r):
+                    row[who] = "answered, but identical to an answer for a non-existent id (catch-all page): ignored"
+                    continue
                 if ok and not exp:
                     anon = who == im.ANON
                     self.add(f"access:bola-confirmed:{res.name}:{who}", f"{'Anonymous visitor' if anon else 'Account ' + repr(who)} can read '{res.name}' owned by '{res.owner}'",
@@ -133,6 +136,15 @@ class Engine:
                 if not ok and exp and who == res.owner:
                     self.notes.append(f"owner '{who}' was denied '{res.name}': the manifest or the test data may be wrong")
             self.table[res.name] = row
+
+    async def _catch_all(self, who, res, r) -> bool:
+        """An 'unexpected' answer is not evidence if the same identity gets a similar answer for an id that cannot exist (single-page-app / default page)."""
+        from . import access
+        sl = access._slots(self._url(res.read["url"]))
+        if not sl or res.read["method"] != "GET":
+            return False
+        far = await self.call(who, {**res.read, "url": access._with_id(self._url(res.read["url"]), sl[0], access.FAR_ID)}, read=True)
+        return self.allowed(far) and auth._similar(r.text, far.text)
 
     async def _write_body(self, res, value):
         body = json.loads(json.dumps(res.write.get("json", {})))

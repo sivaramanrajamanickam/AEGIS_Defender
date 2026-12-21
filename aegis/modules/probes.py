@@ -41,6 +41,15 @@ def targets(res, cap=40):
             if key not in seen:
                 seen.add(key)
                 out.append((u, k))
+    for u in sorted(getattr(res, "api_urls", ())):                # GET API calls the page's JavaScript made (e.g. /rest/products/search?q=)
+        p = urlparse(u)
+        for k, _ in parse_qsl(p.query, keep_blank_values=True):
+            if p.path.startswith("/socket.io"):
+                continue
+            key = (p.path, k)
+            if key not in seen:
+                seen.add(key)
+                out.append((u, k))
     for base, names in res.params.items():
         for k in names:
             key = (urlparse(base).path, k)

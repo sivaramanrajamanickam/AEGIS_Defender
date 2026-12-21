@@ -130,7 +130,14 @@ async def api_cross_account(aud, sessions: dict, results: dict, cap: int = 40) -
         for b in labels:
             if a == b:
                 continue
-            cands = [u for u in sorted(results[a].api_urls) if u not in results[b].api_urls][:cap]
+            seen_paths, cands = set(), []
+            for u in sorted(results[a].api_urls):                      # one candidate per path: volatile query strings (socket.io handshakes, timestamps) are noise
+                pu = urlparse(u).path
+                if u in results[b].api_urls or pu in seen_paths or "/socket.io" in pu or pu.endswith((".map", ".js", ".css")):
+                    continue
+                seen_paths.add(pu)
+                cands.append(u)
+            cands = cands[:cap]
             hits = 0
             for u in cands:
                 r = await aud.get(u, client=sessions[b].client)
@@ -193,7 +200,8 @@ def decode_jwt(token: str):
 
 def jwt_findings(aud, label: str, s) -> list[Finding]:
     """Passive analysis of a JSON Web Token the app received. Reports claim NAMES and timings only, never values."""
-    tokens = [t for t in ([s.token] if s.token else []) + list(s.extra_secrets) if t.count(".") == 2 and t.startswith("eyJ")]
+    supplied = [s.account.bearer] if getattr(s.account, "bearer", "") else []        # tokens the operator supplied are analysed too
+    tokens = [t for t in ([s.token] if s.token else []) + supplied + list(s.extra_secrets) if t.count(".") == 2 and t.startswith("eyJ")]
     in_storage = any(t in json.dumps(s.storage) for t in tokens) if s.storage else False
     out = []
     for t in dict.fromkeys(tokens):

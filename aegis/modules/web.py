@@ -86,9 +86,10 @@ EXPOSED = [
     ("/phpmyadmin/", r"phpMyAdmin", "phpMyAdmin reachable from the internet", "medium", "DB admin login exposed to brute force/exploits."),
     ("/adminer.php", r"Adminer", "Adminer reachable from the internet", "high", "DB admin tool exposed."),
     ("/swagger.json", r"\"swagger\"|\"openapi\"", "API schema (Swagger) publicly accessible", "low", "Full API surface disclosed; review for undocumented/admin endpoints."),
+    ("/docs", r"(?i)swagger-ui|redoc|openapi", "API documentation page publicly accessible", "low", "Full API surface disclosed."),
     ("/openapi.json", r"\"openapi\"", "API schema (OpenAPI) publicly accessible", "low", "Full API surface disclosed."),
     ("/swagger-ui.html", r"swagger-ui|Swagger UI", "Swagger UI publicly accessible", "low", "Interactive API console exposed."),
-    ("/api-docs", r"\"swagger\"|\"openapi\"", "API docs publicly accessible", "low", "API surface disclosed."),
+    ("/api-docs", r"(?i)\"swagger\"|\"openapi\"|swagger-ui|redoc", "API docs publicly accessible", "low", "API surface disclosed."),
     ("/xmlrpc.php", r"XML-RPC server accepts POST", "WordPress XML-RPC enabled", "low", "Brute-force amplification / pingback abuse."),
     ("/readme.html", r"WordPress", "WordPress readme exposes version", "info", "Version fingerprinting."),
     ("/.htpasswd", r"^[^:\s]+:\$?[\w./$]+", "Exposed .htpasswd", "high", "Password hashes disclosed."),
@@ -861,7 +862,7 @@ class WebAuditor:
                      remediation="Disable TRACE (TraceEnable off / limit_except).")
 
     async def check_dirlist(self):
-        for p in ("/uploads/", "/images/", "/assets/", "/static/", "/backup/", "/files/", "/logs/", "/wp-content/uploads/"):
+        for p in ("/uploads/", "/images/", "/assets/", "/static/", "/backup/", "/backups/", "/files/", "/ftp/", "/download/", "/downloads/", "/public/", "/logs/", "/wp-content/uploads/"):
             r = await self.get(self.base + p)
             if r and r.status_code == 200 and re.search(r"<title>Index of /|Directory listing for /|<h1>Index of", r.text[:2000], re.I):
                 self.add(title="Directory listing enabled", category="exposed-files", severity="medium", url=self.base + p,
