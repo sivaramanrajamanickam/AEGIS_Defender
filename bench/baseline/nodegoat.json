@@ -1,0 +1,11 @@
+{
+ "found": {
+  "session cookie without HttpOnly/Secure": true,
+  "security headers missing": true,
+  "other users' allocations readable (IDOR /allocations/<id>)": true,
+  "SSRF through /research?url=": true,
+  "reflected input / XSS": true,
+  "no CSRF protection": true,
+  "signed-in area was assessed": true
+ }
+}

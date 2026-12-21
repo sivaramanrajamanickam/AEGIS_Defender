@@ -1,0 +1,13 @@
+{
+ "found": {
+  "SQL injection (/vulnerabilities/sqli id)": true,
+  "reflected XSS (/vulnerabilities/xss_r name)": true,
+  "file inclusion / path traversal (/vulnerabilities/fi page)": true,
+  "command injection (/vulnerabilities/exec)": true,
+  "session cookie without HttpOnly": true,
+  "security headers missing": true,
+  "signed-in area was assessed": true,
+  "config / docs / phpinfo exposed": true,
+  "CSRF (no token on state-changing pages)": true
+ }
+}

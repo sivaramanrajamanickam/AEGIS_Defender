@@ -1,0 +1,24 @@
+{
+ "found": {
+  "access:bola-confirmed": true,
+  "access:write-bola": true,
+  "access:delete-bola": true,
+  "access:mass-assignment": true,
+  "access:csrf-confirmed": true,
+  "jwt:none-accepted": true,
+  "jwt:no-exp": true,
+  "auth:enumeration": true,
+  "ssrf:callback": true,
+  "probe:sqli-login": true,
+  "access:mass-assignment:registration": true,
+  "dirlist:/ftp": true,
+  "cors:wildcard": true,
+  "probe:reflect:/lookup": true,
+  "jwt:weak-secret": true,
+  "probe:cmdi:/tools": true,
+  "probe:traversal": true,
+  "probe:cmdi": true,
+  "ssrf:probe": true,
+  "xss:runtime": true
+ }
+}

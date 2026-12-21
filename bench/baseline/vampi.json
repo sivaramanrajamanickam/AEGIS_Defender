@@ -1,0 +1,10 @@
+{
+ "found": {
+  "API documentation public (Swagger UI / openapi)": true,
+  "debug endpoint returns user data without login": true,
+  "user enumeration on login": true,
+  "token weaknesses": true,
+  "security headers missing": true,
+  "SQL injection on /users/v1/<name>": true
+ }
+}

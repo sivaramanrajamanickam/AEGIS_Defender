@@ -1,0 +1,7 @@
+{
+ "found": {
+  "security headers missing": true,
+  "session cookie flags": true,
+  "signed-in area was assessed": true
+ }
+}

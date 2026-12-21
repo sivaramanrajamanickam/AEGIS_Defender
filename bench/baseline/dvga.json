@@ -1,0 +1,8 @@
+{
+ "found": {
+  "GraphQL introspection enabled": true,
+  "GraphiQL / GraphQL IDE exposed": true,
+  "security headers missing": true,
+  "cookie without HttpOnly/SameSite": true
+ }
+}
