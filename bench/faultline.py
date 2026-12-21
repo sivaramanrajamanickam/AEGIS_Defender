@@ -18,7 +18,7 @@ from aegis.modules.auth import Account, AuthConfig
 from aegis.modules.web import WebAuditor
 from bench.run_bench import guard
 
-CLASS_RX = {89: r"probe:sqli|sqli-login|sql", 79: r"probe:reflect|xss:", 78: r"probe:cmdi", 1336: r"probe:ssti", 22: r"probe:traversal", 918: r"ssrf:probe", 611: r"probe:xxe",
+CLASS_RX = {89: r"probe:sqli|sqli-login|sql", 79: r"probe:reflect|probe:stored|xss:", 78: r"probe:cmdi", 1336: r"probe:ssti", 22: r"probe:traversal", 918: r"ssrf:probe", 611: r"probe:xxe",
             502: r"probe:deser", 94: r"probe:codeinj", 601: r"probe:redirect", 943: r"probe:nosqli|sqli-login", 639: r"access:bola", 915: r"access:mass-assignment", 285: r"access:(bfla|api-anon)"}
 
 
@@ -29,7 +29,7 @@ def seeds_for(app):
         if not ep:
             continue
         p = v.get("parameter")
-        out.append({"method": v.get("method", "GET"), "path": ep, "params": [p] if p and not p.lower().startswith("x-") else []})
+        out.append({"method": v.get("method", "GET"), "path": ep, "params": [p] if p else []})
     return out
 
 
@@ -40,7 +40,7 @@ async def one(app, gt_apps, apps_dir):
     cfg = AuthConfig([], "", "form", write_approved=True, manifest={"disposable": True})   # no login needed; write tests approved on this throw-away container
     if auth_json.get("auth_required"):
         creds = auth_json["credentials"]
-        cfg = AuthConfig([Account(c["username"], c["username"], c["password"]) for c in creds[:2]], auth_json.get("login_url", "/login"), "form", write_approved=True,
+        cfg = AuthConfig([Account(c["username"], c["username"], c["password"]) for c in creds[:2]], base + auth_json.get("login_url", "/login"), "form", write_approved=True,
                          manifest={"disposable": True})
     t0 = time.time()
     try:

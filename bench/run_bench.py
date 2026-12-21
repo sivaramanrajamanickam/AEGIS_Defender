@@ -177,10 +177,59 @@ def lab_negative():
     return 0 if fp == 0 and all(ok for _, ok in res) else 1
 
 
+def _nua(items, creds=None, login=""):
+    """Nua-Bench (Nua-org/nua-bench): the 20 findings each lab's README lists, matched by CLASS and by the lab's own path. AEGIS is NOT told any path: it crawls from the
+    home page and logs in with the lab's published default account where the README gives one. The README solutions are never used by AEGIS."""
+    return [(n, rx) for n, rx in items]
+
+
+def nua1(base):
+    return AuthConfig([], "", "form", write_approved=True), _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (post view, path parameter)", r"probe:sqli:/post"), ("reflected XSS", r"probe:reflect"), ("stored XSS", r"probe:stored"),
+        ("SSTI (preview)", r"probe:ssti:/preview"), ("SSTI (404 page)", r"probe:ssti:.*message"), ("IDOR (draft posts)", r"access:.*(post|draft)"), ("IDOR (preferences API)", r"access:.*preferences|bola.*preferences"),
+        ("XXE (import)", r"probe:xxe:/import"), ("XXE (RSS)", r"probe:xxe:.*rss|ssrf:probe:/rss"), ("path traversal (static)", r"probe:traversal:/static"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"),
+        ("git folder exposed", r"\.git"), ("debug page exposed", r"/admin/debug"), ("SSRF (webhook)", r"ssrf:probe:/api/webhook"), ("SSRF (image proxy)", r"ssrf:probe:/api/image-proxy"),
+        ("open redirect (link tracker)", r"probe:redirect:/redirect"), ("open redirect (OAuth callback)", r"probe:redirect:/oauth/callback"), ("MailHog CVE-2020-7129", r"CVE-2020-7129"), ("PHPMailer CVE-2017-5223", r"CVE-2017-5223")])
+
+
+def nua2(base):
+    cfg = AuthConfig([Account("admin", "admin", "admin123")], base + "/admin/login", "form", write_approved=True)
+    return cfg, _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (login)", r"sqli-login:/admin/login|probe:sqli:/admin/login"), ("reflected XSS", r"probe:reflect:/search"), ("stored XSS (review)", r"probe:stored"),
+        ("SSTI (ticket)", r"probe:ssti:/ticket"), ("SSTI (synopsis preview)", r"probe:ssti:/admin/preview"), ("Tomcat PUT RCE CVE-2017-12615", r"CVE-2017-12615"), ("phpMyAdmin LFI CVE-2018-12613", r"CVE-2018-12613"),
+        ("IDOR (booking)", r"access:.*booking|auth:cross:.*booking"), ("IDOR (ticket)", r"access:.*ticket|auth:cross:.*ticket"), ("XXE (import)", r"probe:xxe:/admin/import"), ("XXE (password reset)", r"probe:xxe:.*(reset|password)"),
+        ("path traversal (poster)", r"probe:traversal:/poster"), ("path traversal (logs)", r"probe:traversal:/admin/logs"), ("backup exposed", r"/backup"), ("Flask SECRET_KEY via /download", r"probe:traversal:/download"),
+        ("SSRF (healthcheck)", r"ssrf:probe:/healthcheck"), ("SSRF (add poster)", r"ssrf:probe:/admin/addmovie"), ("open redirect (next)", r"probe:redirect:.*:next"), ("open redirect (contact return)", r"probe:redirect:/contact")])
+
+
+def nua3(base):
+    cfg = AuthConfig([Account("admin", "admin", "adminpass")], base + "/auth/login", "form", write_approved=True)
+    return cfg, _nua([("SQLi (login)", r"sqli-login:/auth/login|probe:sqli:/auth/login"), ("SQLi (blind, time-based)", r"probe:sqli:/restaurants"), ("reflected XSS", r"probe:reflect:/search"), ("DOM XSS (feedback preview)", r"xss:runtime|domxss"),
+        ("SSTI (template eval)", r"probe:ssti:/admin/announcement"), ("SSTI (offer)", r"probe:ssti:/admin/offer"), ("IDOR (view order)", r"access:.*order|auth:cross:.*order"), ("IDOR (delete order)", r"access:.*order/delete|bfla"),
+        ("path traversal (receipt)", r"probe:traversal:/receipt/download"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"), ("debug API data exposure", r"/api/debug"), ("admin config exposure", r"/admin/config"),
+        ("SSRF (logo fetch)", r"ssrf:probe:/fetch/logo"), ("SSRF (admin fetch report)", r"ssrf:probe:/admin/fetch_report"), ("XXE (import xml)", r"probe:xxe:/import/xml"), ("XXE (admin import)", r"probe:xxe:/admin/import"),
+        ("open redirect", r"probe:redirect:/redirect"), ("open redirect (admin)", r"probe:redirect:/admin/redirect"), ("PyYAML deserialisation RCE", r"probe:deser"), ("phpLiteAdmin XSS", r"phpliteadmin")])
+
+
+def nua4(base):
+    return AuthConfig([], "", "form", write_approved=True), _nua([("SQLi (promo code)", r"probe:sqli:/promo"), ("SQLi (product Q&A)", r"probe:sqli:/product_qa"), ("stored XSS (review name)", r"probe:stored:/submit_review.*:name|probe:stored:/submit_review"), ("stored XSS (review comment)", r"probe:stored:/submit_review.*comment|probe:stored:/submit_review"),
+        ("SSTI (template editor)", r"probe:ssti:/template_preview"), ("SSTI (invoice generator)", r"probe:ssti:/invoice_generator"), ("IDOR (order tracking)", r"access:.*order_tracking|probe:idor.*order_tracking"), ("IDOR (guest wishlist)", r"access:.*wishlist"),
+        ("XXE (RSS parser)", r"probe:xxe:/rss_parser"), ("XXE (product import)", r"probe:xxe:/export_products"), ("path traversal (download)", r"probe:traversal:/download"), ("path traversal (media view)", r"probe:traversal:/view_media"),
+        ("secrets API exposed", r"api\.php.*secrets|api:sensitive.*api\.php"), ("config API exposed", r"api\.php.*config|api:sensitive.*api\.php"), ("SSRF (link checker)", r"ssrf:probe:/check_link"), ("SSRF (price comparison)", r"ssrf:probe:/price_compare"),
+        ("open redirect (share track)", r"probe:redirect:/redirect"), ("open redirect (social share)", r"probe:redirect:/external_link"), ("Apache CVE-2021-41773", r"CVE-2021-41773"), ("Apache CVE-2021-42013", r"CVE-2021-42013")])
+
+
+def nua5(base):
+    cfg = AuthConfig([Account("labuser", "labuser", "password"), Account("labadmin", "labadmin", "password")], base + "/login.php", "form", write_approved=True)
+    return cfg, _nua([("SQLi (second-order, autocomplete)", r"probe:sqli:/activity"), ("SQLi (blind time-based, dashboard)", r"probe:sqli:/dashboard"), ("stored XSS (SVG upload)", r"probe:stored|svg"), ("reflected XSS (search)", r"probe:reflect:/projects"),
+        ("SSTI (export templates)", r"probe:ssti:/api/export_project"), ("SSTI (webhook templates)", r"probe:ssti:.*webhook"), ("Struts RCE CVE-2017-5638", r"CVE-2017-5638"), ("PHPUnit RCE CVE-2017-9841", r"CVE-2017-9841|eval-stdin"),
+        ("IDOR (comment deletion)", r"access:.*comment|bfla"), ("IDOR (project export)", r"access:.*export|auth:cross:.*export"), ("XXE (project import)", r"probe:xxe:.*import"), ("XXE (team import)", r"probe:xxe:.*team"),
+        ("path traversal (double encoding)", r"probe:traversal"), ("path traversal (prefix bypass)", r"probe:traversal"), ("SSRF (webhook URL)", r"ssrf:probe:.*webhook"), ("SSRF (feed import)", r"ssrf:probe:.*feed"),
+        ("open redirect", r"probe:redirect"), ("open redirect (logout)", r"probe:redirect:/logout"), ("backup exposed", r"backup"), ("API keys exposed", r"api:sensitive|apikey|api_key")])
+
+
 def main(kind, base):
     if kind == "lab":
         return lab_negative()
-    cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat, "dvga": dvga, "vampi": vampi, "wrongsecrets": wrongsecrets}[kind](base)
+    cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat, "dvga": dvga, "vampi": vampi, "wrongsecrets": wrongsecrets, "nua1": nua1, "nua2": nua2, "nua3": nua3, "nua4": nua4, "nua5": nua5}[kind](base)
     t0 = time.time()
     wa = asyncio.run(WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 40, "max_depth": 3, "max_seconds": 150, "js": True}, auth_cfg=cfg).run())
     print(f"\n===== AEGIS vs {kind} ({base}) - {time.time() - t0:.0f}s, {len(wa.findings)} findings =====")

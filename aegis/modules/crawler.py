@@ -112,6 +112,7 @@ class CrawlResult:
     pages: dict = field(default_factory=dict)       # url -> {status, depth, ctype, title, size, hash}
     forms: list = field(default_factory=list)       # {page, action, method, inputs}
     params: dict = field(default_factory=lambda: defaultdict(set))   # url(no query) -> {param names}
+    header_seeds: dict = field(default_factory=dict)
     post_endpoints: set = field(default_factory=set)         # operator-supplied POST endpoints with no known fields (XML/JSON bodies)
     form_defaults: dict = field(default_factory=dict)                # url(no query) -> [(field, harmless default)] of a GET form, so probes send the whole form, button included
     param_urls: dict = field(default_factory=dict)  # normalised url with query -> page that linked it
@@ -276,6 +277,27 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
     return res
 
 
+async def fetch_seed_pages(aud, client, res, seeds):
+    """A seeded GET endpoint is also a start page: fetch it once and read its forms/links like any crawled page (forms are how stored-input and POST tests find their fields)."""
+    n = 0
+    for sd in seeds or []:
+        if str(sd.get("method", "GET")).upper() != "GET":
+            continue
+        url = aud.base.rstrip("/") + re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(sd.get("path", "")))
+        try:
+            r = await aud.get(url, client=client)
+            if r is None or "html" not in r.headers.get("content-type", ""):
+                continue
+            p = parse_html(r.text[:600_000])
+            for f in p.forms:
+                f["page"], f["action_url"] = url, normalise(urljoin(url, f["action"] or url))
+                res.forms.append(f)
+                n += 1
+        except Exception:
+            continue
+    return n
+
+
 def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
     """Operator-supplied endpoints (from an API description, Postman collection, HAR file, or the developers): {"method": "GET", "path": "/search", "params": ["q"]}.
     Pages that no link leads to cannot be found by crawling, so a tester feeds them in. They get exactly the same safe probes as crawled ones."""
@@ -285,7 +307,11 @@ def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
             method = str(sd.get("method", "GET")).upper()
             path = re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(sd["path"]))
             url = base.rstrip("/") + (path if path.startswith("/") else "/" + path)
-            params = [p for p in (sd.get("params") or []) if p and not str(p).lower().startswith("x-")]
+            allp = [p for p in (sd.get("params") or []) if p]
+            params = [p for p in allp if not str(p).lower().startswith("x-")]
+            hdrs = [p for p in allp if str(p).lower().startswith("x-")]
+            if hdrs:
+                res.header_seeds.setdefault(url, []).extend(hdrs)
         except Exception:
             continue
         if method == "GET":

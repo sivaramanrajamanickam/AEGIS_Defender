@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import time
 from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 
 from ..models import Finding, Verification as V
@@ -66,6 +67,30 @@ URL_PARAM = re.compile(r"(?i)(^|_)(url|uri|link|src|source|target|dest|site|feed
 PASSWD = re.compile(r"root:[x*!]?:0:0:")
 WININI = re.compile(r"(?i)\[(fonts|extensions|mci extensions)\]")
 TRAVERSALS = ["../../../../../../../../etc/passwd", "....//....//....//....//....//....//....//....//etc/passwd", "/etc/passwd", "../../../../../../../../windows/win.ini"]
+
+
+TIMED = [("sqli", "' AND SLEEP(3)-- ", "' AND SLEEP(0)-- ", "MySQL-style delay"), ("sqli", "'||pg_sleep(3)--", "'||pg_sleep(0)--", "PostgreSQL-style delay"),
+         ("sqli", "' AND 1=LIKE('A',UPPER(HEX(RANDOMBLOB(250000000/2))))-- ", "' AND 1=LIKE('A',UPPER(HEX(RANDOMBLOB(1))))-- ", "SQLite-style heavy computation"),
+         ("sqli", "' OR 1=LIKE('A',UPPER(HEX(RANDOMBLOB(250000000/2))))-- ", "' OR 1=LIKE('A',UPPER(HEX(RANDOMBLOB(1))))-- ", "SQLite-style heavy computation (OR form)"),
+         ("cmdi", ";sleep 3", ";sleep 0", "shell 'sleep'"), ("codeinj", '__import__("time").sleep(3)', '__import__("time").sleep(0)', "a 3-second Python sleep")]
+
+
+async def timed_probe(send, base_value="1"):
+    """Blind detection by delay. send(value) performs one request. A kind counts only when: the delayed payload is >=2.2 s slower than the plain request, AND the same
+    payload with a zero delay is not slow (so the server is not just slow or rate limiting). Returns (kind, label, seconds) or None. Sleeps are 3 s at most."""
+    async def t(v):
+        t0 = time.monotonic()
+        await send(v)
+        return time.monotonic() - t0
+    tb = max(await t(base_value), await t(base_value))
+    for kind, bad, ctl, label in TIMED:
+        pre = base_value if kind == "sqli" else ""
+        tp = await t(pre + bad)
+        if tp - tb >= 2.2:
+            tc = await t(pre + ctl)
+            if tc - tb < 1.2:
+                return kind, label, tp
+    return None
 
 
 class _Listener:
@@ -187,6 +212,39 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                                        evidence=f"Sending the arithmetic '{k1}*{k2}' in '{name}' returned {k1 * k2}, which means the server computed it. Nothing else was run.",
                                        impact="An attacker can usually run any code on the server.",
                                        remediation="Never evaluate request text (eval/exec/compile). Parse the value with a strict parser or a fixed list of operations."))
+            if not any(f.rule_id.split(":")[-1] == name and f.rule_id.startswith(("probe:sqli", "probe:cmdi", "probe:codeinj", "probe:ssti")) and urlparse(url).path in f.rule_id for f in out):
+                async def _sg(v, _u=url, _n=name):
+                    return await aud.get(_with(_u, _n, v), client=client)
+                hit = await timed_probe(_sg)
+                if hit:
+                    kind, label, secs = hit
+                    cw = {"sqli": "CWE-89", "cmdi": "CWE-78", "codeinj": "CWE-94"}[kind]
+                    nm = {"sqli": "SQL injection (blind, time-based)", "cmdi": "command injection (blind, time-based)", "codeinj": "code injection (blind, time-based)"}[kind]
+                    out.append(Finding(title=f"Parameter '{name}': {nm}", category="injection", severity="critical" if kind != "sqli" else "high", asset=aud.host, source="aegis-probe",
+                                       url=url.split("?")[0], rule_id=f"probe:{kind}:{urlparse(url).path}:{name}", confidence="medium", verification=LIKELY, cwe=[cw],
+                                       evidence=f"{label} in '{name}' made the answer take {secs:.1f}s; the same request with a zero delay was fast. (Repeatable timing difference, no data read.)",
+                                       impact="Attackers can read or change data (SQL) or run code (command/code injection) even though the page shows nothing back.",
+                                       remediation="Use parameterised queries; never pass request values to a shell or an evaluator; validate against strict allow-lists."))
+            if not re.fullmatch(r"(?i)(submit|login|btn|button|action|token|user_token)", name):
+                for fv in ("{0}", "{config}", "{__class__}", "%(a)s"):
+                    r = await aud.get(_with(url, name, fv), client=client)
+                    txt = r.text[:300_000] if r is not None else ""
+                    if r is not None and re.search(r"<[\w.]+ object at 0x[0-9a-f]+>|<class '", txt) and not re.search(r"<[\w.]+ object at 0x[0-9a-f]+>|<class '", base_txt):
+                        out.append(Finding(title=f"Parameter '{name}' is used as a format string (string-format injection)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                           url=url.split("?")[0], rule_id=f"probe:ssti:fmt:{urlparse(url).path}:{name}", confidence="medium", verification=LIKELY, cwe=["CWE-1336", "CWE-134"],
+                                           evidence=f"Sending '{fv}' in '{name}' made the page print an internal object description, which means the value was used as a format template. Nothing else was sent.",
+                                           impact="Format strings can expose internal objects and secrets (configuration, keys) held by the application.",
+                                           remediation="Never use request text as the format/template string; pass it as an argument to a fixed format."))
+                        break
+            if not re.fullmatch(r"(?i)(submit|login|btn|button|action|token|user_token)", name):
+                ctag = "aegis" + secrets.token_hex(3)
+                r = await aud.get(_with(url, name, f"x%0d%0aX-Aegis-Crlf: {ctag}").replace("%250d%250a", "%0d%0a"), client=client)
+                if r is not None and r.headers.get("x-aegis-crlf") == ctag:
+                    out.append(Finding(title=f"Parameter '{name}' can add response headers (CRLF injection / response splitting)", category="injection", severity="medium", asset=aud.host, source="aegis-probe",
+                                       url=url.split("?")[0], rule_id=f"probe:crlf:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-113"],
+                                       evidence=f"A carriage-return/line-feed in '{name}' made the server send a new header named X-Aegis-Crlf carrying AEGIS' marker.",
+                                       impact="Attackers can set cookies, redirect victims or poison caches through injected headers.",
+                                       remediation="Reject or strip CR and LF from any value written into a header; use the framework's header API."))
             if lst and URL_PARAM.search(name):
                 tok = "aegis-" + secrets.token_hex(4)
                 for addr in lst.addresses():
@@ -304,6 +362,42 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                                        url=key, rule_id=f"probe:reflect:{urlparse(key).path}:{fld['name']}", confidence="medium", verification=LIKELY, cwe=["CWE-79"],
                                        evidence=f"A marker with quote and angle-bracket characters sent in '{fld['name']}' (POST, {label} session) came back unchanged.",
                                        impact="If the context allows script, an attacker can run JavaScript in a victim's browser.", remediation="HTML-encode output for its context; use auto-escaping templates; add a strict CSP."))
+                try:
+                    pg2 = await aud.get(page, client=client)         # stored input: the marker sent above should now show up when the page (or the list page) is loaded again
+                    if r is not None and pg2 is not None and "html" in pg2.headers.get("content-type", "") and probe in pg2.text[:600_000] and not any(f.rule_id == f"probe:reflect:{urlparse(key).path}:{fld['name']}" for f in out):
+                        out.append(Finding(title=f"Form field '{fld['name']}' is stored and shown again without encoding (stored XSS)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                           url=key, rule_id=f"probe:stored:{urlparse(key).path}:{fld['name']}", confidence="medium", verification=LIKELY, cwe=["CWE-79"],
+                                           evidence=f"A marker with quote and angle-bracket characters sent in '{fld['name']}' (POST, {label} session) was returned unchanged when the page was loaded again.",
+                                           impact="Every visitor who opens that page (including administrators) runs the attacker's script.", remediation="HTML-encode output for its context; auto-escaping templates; a strict CSP."))
+                except ScopeError:
+                    raise
+                except Exception:
+                    pass
+                if not any(f.rule_id.startswith(("probe:sqli", "probe:cmdi")) and f.rule_id.endswith(":" + fld["name"]) for f in out):
+                    async def _sf(v):
+                        return await send(v)
+                    hit = await timed_probe(_sf)
+                    if hit:
+                        kind, lab2, secs = hit
+                        out.append(Finding(title=f"Form field '{fld['name']}': {kind.replace('sqli','SQL injection').replace('cmdi','command injection').replace('codeinj','code injection')} (blind, time-based)", category="injection", severity="high" if kind == "sqli" else "critical", asset=aud.host, source="aegis-probe",
+                                           url=key, rule_id=f"probe:{kind}:{urlparse(key).path}:{fld['name']}", confidence="medium", verification=LIKELY, cwe=[{"sqli": "CWE-89", "cmdi": "CWE-78", "codeinj": "CWE-94"}[kind]],
+                                           evidence=f"{lab2} in '{fld['name']}' (POST, {label} session) made the answer take {secs:.1f}s; with a zero delay it was fast.",
+                                           impact="Data can be read or changed, or code run, even though the page shows nothing back.", remediation="Parameterised queries; never pass values to a shell or evaluator; strict allow-lists."))
+                if URL_PARAM.search(fld["name"]) and aud.host in ("127.0.0.1", "localhost", "::1"):
+                    lst2 = _Listener()
+                    try:
+                        tok = "aegis-" + secrets.token_hex(4)
+                        for addr in lst2.addresses():
+                            await send(f"http://{addr}:{lst2.port}/{tok}")
+                            if any(tok in h for h in lst2.hits):
+                                break
+                        if any(tok in h for h in lst2.hits):
+                            out.append(Finding(title=f"Form field '{fld['name']}' makes the server fetch any address (SSRF)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                               url=key, rule_id=f"ssrf:probe:{urlparse(key).path}:{fld['name']}", confidence="high", verification=CONF, cwe=["CWE-918"],
+                                               evidence=f"AEGIS' own listener received a request caused by '{fld['name']}' (POST, {label} session; token matched).",
+                                               impact="Attackers can make your server call internal services and cloud metadata addresses.", remediation="Allow-list destinations, refuse private/loopback ranges after resolving, disable redirects."))
+                    finally:
+                        lst2.close()
             except ScopeError:
                 continue
             except Exception:
@@ -353,7 +447,11 @@ async def run_posts(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                         for fi in [x for x in f2["inputs"] if x["type"] == "file" and x["name"]]:
                             t3 = "AEGIS" + secrets.token_hex(3)
                             doc = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "{t3}">]><r><a>&x;</a><name>&x;</name></r>'
-                            r = await aud.get(key, method="POST", client=client, files={fi["name"]: ("a.xml", doc.encode(), "application/xml")})
+                            r = None
+                            for nm in dict.fromkeys([fi["name"], fi["name"].rstrip("/")]):      # unquoted name=doc/> is read as "doc/" by HTML rules; try the clean name too
+                                r = await aud.get(key, method="POST", client=client, files={nm: ("a.xml", doc.encode(), "application/xml")})
+                                if r is not None and t3 in r.text[:300_000]:
+                                    break
                             if r is not None and t3 in r.text[:300_000] and "&x;" not in r.text[:300_000]:
                                 out.append(Finding(title="The XML parser expands entities from an uploaded file (XXE)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
                                                    url=key, rule_id=f"probe:xxe:{urlparse(key).path}", confidence="medium", verification=LIKELY, cwe=["CWE-611"],
@@ -400,6 +498,41 @@ async def run_posts(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                                                    impact="Anyone can sign in as any user, including administrators, without a password.",
                                                    remediation="Use parameterised queries and compare password hashes in code; reject non-string credentials (type-check JSON) and never pass request objects straight into a database query."))
                                 break
+            # entity declarations accepted while an undefined entity is refused = the parser processes DTDs (covers answers that never echo the parsed text, e.g. entity-expansion DoS apps)
+            try:
+                tg = "AEGIS" + secrets.token_hex(3)
+                good = await aud.get(key, method="POST", client=client, content=f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "{tg}">]><r>&x;</r>', headers={"Content-Type": "application/xml"})
+                bad = await aud.get(key, method="POST", client=client, content='<?xml version="1.0"?><r>&aegisundefined;</r>', headers={"Content-Type": "application/xml"})
+                plain = await aud.get(key, method="POST", client=client, content='<?xml version="1.0"?><r>1</r>', headers={"Content-Type": "application/xml"})
+                if good is not None and bad is not None and plain is not None and plain.status_code < 400 and good.status_code < 400 and bad.status_code >= 400 \
+                        and not any(f.rule_id == f"probe:xxe:{urlparse(key).path}" for f in out):
+                    out.append(Finding(title="The XML parser accepts entity declarations from the request (entity expansion / XXE risk)", category="injection", severity="medium", asset=aud.host, source="aegis-probe",
+                                       url=key, rule_id=f"probe:xxe:{urlparse(key).path}", confidence="medium", verification=LIKELY, cwe=["CWE-611", "CWE-776"],
+                                       evidence=f"A plain XML body gave HTTP {plain.status_code}; a body declaring a harmless internal entity gave {good.status_code}; a body using an undefined entity gave {bad.status_code}. The parser therefore reads the DOCTYPE section. No file or address was requested and no large expansion was sent.",
+                                       impact="If the parser also resolves external entities or recursive entities, attackers can read server files, reach internal addresses or exhaust memory.",
+                                       remediation="Disable DTDs and external entities (defusedxml in Python, FEATURE_SECURE_PROCESSING / disallow-doctype-decl in Java, libxml_disable_entity_loader in PHP), and cap request size."))
+            except ScopeError:
+                raise
+            except Exception:
+                pass
+            # blind (out-of-band) XXE: an external entity pointing at AEGIS's own listener; only a request received there counts
+            if aud.host in ("127.0.0.1", "localhost", "::1"):
+                lst = _Listener()
+                try:
+                    tok = "aegis-" + secrets.token_hex(4)
+                    for addr in lst.addresses():
+                        d = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY z SYSTEM "http://{addr}:{lst.port}/{tok}">]><r><a>&z;</a><name>&z;</name></r>'
+                        await aud.get(key, method="POST", client=client, content=d, headers={"Content-Type": "application/xml"})
+                        if any(tok in h for h in lst.hits):
+                            break
+                    if any(tok in h for h in lst.hits):
+                        out.append(Finding(title="The XML parser fetches external entities from the request (blind XXE / SSRF)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                           url=key, rule_id=f"probe:xxe:oob:{urlparse(key).path}", confidence="high", verification=CONF, cwe=["CWE-611", "CWE-918"],
+                                           evidence="AEGIS' own listener received a request caused by an external entity in the XML body (token matched), even if the page shows nothing.",
+                                           impact="Attackers can read local files, call internal services and exfiltrate data out-of-band.",
+                                           remediation="Disable DTDs and external entities in the XML parser (defusedxml / FEATURE_SECURE_PROCESSING)."))
+                finally:
+                    lst.close()
             for fld in fields:
                 async def sj(v):
                     return await aud.get(key, method="POST", client=client, json={f: (v if f == fld else "1") for f in fields})
@@ -410,6 +543,21 @@ async def run_posts(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                                        url=key, rule_id=f"probe:sqli:{urlparse(key).path}:{fld}", confidence="medium", verification=LIKELY, cwe=["CWE-89"],
                                        evidence=f"A single quote in the JSON field '{fld}' ({label} session) made the page print a database error.", impact="An attacker may read or change the database.",
                                        remediation="Use parameterised queries / prepared statements; hide database errors from users."))
+                if URL_PARAM.search(fld) and aud.host in ("127.0.0.1", "localhost", "::1"):
+                    lst2 = _Listener()
+                    try:
+                        tok = "aegis-" + secrets.token_hex(4)
+                        for addr in lst2.addresses():
+                            await sj(f"http://{addr}:{lst2.port}/{tok}")
+                            if any(tok in h for h in lst2.hits):
+                                break
+                        if any(tok in h for h in lst2.hits):
+                            out.append(Finding(title=f"JSON field '{fld}' makes the server fetch any address (SSRF)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                               url=key, rule_id=f"ssrf:probe:{urlparse(key).path}:{fld}", confidence="high", verification=CONF, cwe=["CWE-918"],
+                                               evidence=f"AEGIS' own listener received a request caused by the JSON field '{fld}' ({label} session; token matched).",
+                                               impact="Attackers can make your server call internal services and cloud metadata addresses.", remediation="Allow-list destinations, refuse private/loopback ranges after resolving, disable redirects."))
+                    finally:
+                        lst2.close()
                 t2 = "AEGIS" + secrets.token_hex(2)
                 for sep in (";", "|", "&&"):
                     r = await sj(f"1{sep}echo {t2}$((6*7))")
@@ -443,4 +591,24 @@ async def path_probes(aud, client, res, label="anonymous", cap=15) -> list[Findi
             continue
         except Exception:
             continue
+    return out
+
+
+async def header_probes(aud, client, res, label="anonymous") -> list[Finding]:
+    """Operator-supplied request-header inputs (X-... names given in the API description): a stray quote that makes the page print a database error."""
+    out: list[Finding] = []
+    for url, names in getattr(res, "header_seeds", {}).items():
+        for nm in names:
+            try:
+                base = await aud.get(url, client=client, headers={nm: "1"})
+                r = await aud.get(url, client=client, headers={nm: "1'"})
+                if r is not None and SQL_ERR.search(r.text[:300_000]) and not (base is not None and SQL_ERR.search(base.text[:300_000])):
+                    out.append(Finding(title=f"Request header '{nm}' triggers a database error (possible SQL injection)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                       url=url, rule_id=f"probe:sqli:{urlparse(url).path}:{nm}", confidence="medium", verification=LIKELY, cwe=["CWE-89"],
+                                       evidence=f"A single quote in the header '{nm}' ({label} session) made the page print a database error.", impact="An attacker may read or change the database.",
+                                       remediation="Treat headers as untrusted input: parameterised queries everywhere, hide database errors."))
+            except ScopeError:
+                continue
+            except Exception:
+                continue
     return out

@@ -276,6 +276,7 @@ class WebAuditor:
         self.crawl_res = res
         if self.crawl_opts.get("seeds"):
             res.__dict__.setdefault("seed_count", crawler.apply_seeds(res, self.base, self.crawl_opts["seeds"]))
+            await crawler.fetch_seed_pages(self, self.client, res, self.crawl_opts["seeds"])
         js_note = await self._js_pass(res, "anonymous", None)
         self.findings += crawler.analyse(self, res)
         self.findings += await crawler.scan_scripts(self, self.client, res)
@@ -335,6 +336,7 @@ class WebAuditor:
             res = await crawler.crawl(self, s.client, [s.landing, self.base + "/"], f"logged in as {acct.label}", o["max_pages"], o["max_depth"], o["max_seconds"], extra_seed_sources=False)
             if o.get("seeds"):
                 crawler.apply_seeds(res, self.base, o["seeds"])
+                await crawler.fetch_seed_pages(self, s.client, res, o["seeds"])
             js_note = await self._js_pass(res, f"logged in as {acct.label}", s)
             self.findings += crawler.analyse(self, res, authenticated=True)
             self.findings += await crawler.scan_scripts(self, s.client, res)
@@ -399,6 +401,7 @@ class WebAuditor:
             fs2, nf = await probes.run_forms(self, cl, res, label)
             self.findings += fs2
             pf += nf
+            self.findings += await probes.header_probes(self, cl, res, label)
             fs3, nf3 = await probes.run_posts(self, cl, res, label)
             self.findings += fs3
             pf += nf3
