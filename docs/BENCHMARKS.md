@@ -14,7 +14,7 @@ Run one with: `gh workflow run benchmark-suite.yml`, then read the log (SCORE, M
 
 Run: `python -m bench.faultline` (workflow job `faultline`). The apps' home page links to nothing, so the tester is **given the endpoint list** (method, path, parameter name) from FaultLine's public catalogue, like an API description; the vulnerability class is NOT given. This is **not** FaultLine's official scorer (which also wants static evidence).
 
-Result of the first run: **about half of the 60 apps found** (see the job log for the per-app and per-class table; baseline in `bench/baseline/faultline.json`).
+Result of the first run: **27 of 60 apps found (45%)** (see the job log for the per-app and per-class table; baseline in `bench/baseline/faultline.json`).
 
 Found generically: SQL injection (error-based, UNION, JSON body, login bypass), NoSQL operator login bypass, reflected XSS (HTML, attribute, JS contexts), command injection (GET), SSTI (Jinja), code injection (eval/compile), path traversal (plain and double-encoded), SSRF (basic, IP bypass, redirect chain, thumbnail, feed), open redirect (incl. protocol-relative).
 
