@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: |
           $fail = 0
-          foreach ($t in 'nuclei','subfinder','httpx-toolkit','katana','gau','waybackurls','gitleaks','trivy') {
+          foreach ($t in 'nuclei','subfinder','httpx-toolkit','katana','gau','gitleaks','trivy') {
             $p = Join-Path $PWD "tools\bin\$t.exe"
             if (-not (Test-Path $p)) { "MISSING $t"; $fail++; continue }
             "{0}: {1} bytes" -f $t, (Get-Item $p).Length

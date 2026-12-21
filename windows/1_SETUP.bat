@@ -58,7 +58,7 @@ echo  are easiest to run for free in GitHub Actions instead of on this laptop.
 if defined AEGIS_INSTALL_TOOLS powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_tools.ps1"
 if not defined AEGIS_NONINTERACTIVE (
   where winget >nul 2>&1 && (
-    set /p A1="  Install the free scanner tools ^(Nuclei, Subfinder, httpx, Katana, gau, waybackurls, Gitleaks, Trivy, Nmap^)? [Y/N] "
+    set /p A1="  Install the free scanner tools ^(Nuclei, Subfinder, httpx, Katana, gau, Gitleaks, Trivy, Nmap^)? [Y/N] "
     if /i "%A1%"=="Y" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_tools.ps1"
     set /p A2="  Install Docker Desktop ^(lets AEGIS run ZAP/Nuclei locally; needs WSL2, ~2 GB^)? [Y/N] "
     if /i "%A2%"=="Y" winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements

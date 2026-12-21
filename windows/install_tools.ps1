@@ -24,7 +24,7 @@ $tools = @(
   @{ n='gau';          r='lc/gau';                     a='^gau_.*_windows_amd64\.zip$';       e='gau.exe';          o='gau.exe' },
   @{ n='gitleaks';     r='gitleaks/gitleaks';          a='^gitleaks_.*_windows_x64\.zip$';    e='gitleaks.exe';     o='gitleaks.exe' },
   @{ n='trivy';        r='aquasecurity/trivy';         a='^trivy_.*_windows-64bit\.zip$';     e='trivy.exe';        o='trivy.exe' },
-  @{ n='waybackurls';  r='tomnomnom/waybackurls';      a='^waybackurls-windows-amd64-.*\.tgz$'; e='waybackurls.exe';  o='waybackurls.exe' }
+  @{ n='waybackurls';  r='tomnomnom/waybackurls';      a='^waybackurls-windows-amd64-.*\.tgz$'; e='waybackurls.exe';  o='waybackurls.exe'; opt=$true }
 )
 if ($Only.Count -gt 0) { $tools = $tools | Where-Object { $Only -contains $_.n } }
 
@@ -36,7 +36,10 @@ foreach ($t in $tools) {
     Write-Host "  $($t.n): finding latest release..."
     $rel   = Invoke-RestMethod -Uri "https://api.github.com/repos/$($t.r)/releases/latest" -Headers $hdr
     $asset = $rel.assets | Where-Object { $_.name -match $t.a } | Select-Object -First 1
-    if (-not $asset) { throw "no Windows 64-bit asset in release $($rel.tag_name)" }
+    if (-not $asset) {
+      if ($t.opt) { $warn += "$($t.n): its authors publish no Windows build ($($rel.tag_name)); skipped. gau reads the same Wayback archive, so nothing is lost."; continue }
+      throw "no Windows 64-bit asset in release $($rel.tag_name)"
+    }
     $file = Join-Path $tmp $asset.name
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $file -UseBasicParsing
     $sumAsset = $rel.assets | Where-Object { $_.name -match 'checksums?\.txt$|_checksums\.txt$|SHA256SUMS' } | Select-Object -First 1
