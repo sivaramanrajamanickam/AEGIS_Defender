@@ -259,8 +259,19 @@ async def _login_inner(aud, cfg: AuthConfig, acct: Account, known_forms: list[di
             return s
         s.login_page = page
         # fresh page load = the pre-login cookies we compare against for session fixation
-        await aud.get(page, client=s.client)
+        fresh = await aud.get(page, client=s.client)
         s.pre_cookies = _cookie_dict(s.client)
+        if fresh is not None and fresh.status_code < 400 and "html" in fresh.headers.get("content-type", ""):
+            # hidden fields (CSRF / anti-forgery tokens) belong to THIS session: take them from the page just loaded, not from the earlier crawl
+            try:
+                pf = crawler.parse_html(fresh.text[:600_000])
+                for f2 in pf.forms:
+                    f2["page"], f2["action_url"] = page, crawler.normalise(urljoin(page, f2["action"] or page))
+                new = _pick_login_form(pf.forms)
+                if new:
+                    form = new
+            except Exception:
+                pass
         data = _fill(form, acct.username, acct.password)
         if not data:
             s.detail = "login form found but no username field could be identified"

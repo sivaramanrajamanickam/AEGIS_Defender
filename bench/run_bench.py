@@ -49,7 +49,8 @@ def crapi(base):
     for n in ("alice", "bob"):
         email, pw = f"{n}-{uuid.uuid4().hex[:6]}@bench.test", "Bench#123" + uuid.uuid4().hex[:4]
         r = c.post("/identity/api/auth/signup", json={"name": n, "email": email, "number": str(9000000000 + uuid.uuid4().int % 99999999), "password": pw})
-        print(f"[setup] signup {n}: HTTP {r.status_code}")
+        err = re.findall(r"(?i)(?:alert[^>]*>|class=\"[^\"]*error[^\"]*\"[^>]*>)\s*([^<]{3,120})", r.text)
+        print(f"[setup] signup {n}: HTTP {r.status_code} {err[:2]}")
         accts.append(Account(n, email, pw))
         tok = c.post("/identity/api/auth/login", json={"email": email, "password": pw}).json().get("token")
         o = c.post("/workshop/api/shop/orders", json={"product_id": 1, "quantity": 1}, headers={"Authorization": "Bearer " + tok})
@@ -95,7 +96,8 @@ def nodegoat(base):
     for n in ("alice", "bob"):
         u, pw = f"{n}{uuid.uuid4().hex[:5]}", "Bench#" + uuid.uuid4().hex[:8] + "a"
         r = httpx.post(base + "/signup", data={"userName": u, "firstName": n, "lastName": "Bench", "password": pw, "verify": pw, "email": f"{u}@bench.test"}, timeout=30, follow_redirects=False)
-        print(f"[setup] signup {n}: HTTP {r.status_code}")
+        err = re.findall(r"(?i)(?:alert[^>]*>|class=\"[^\"]*error[^\"]*\"[^>]*>)\s*([^<]{3,120})", r.text)
+        print(f"[setup] signup {n}: HTTP {r.status_code} {err[:2]}")
         accts.append(Account(n, u, pw))
     cfg = AuthConfig(accts, base + "/login", "form")
     expect = [("session cookie without HttpOnly/Secure", r"cookie:"), ("security headers missing", r"^hdr:"), ("other users' allocations readable (IDOR /allocations/<id>)", r"access:.*allocations|bola"),
@@ -106,7 +108,7 @@ def nodegoat(base):
 
 def webgoat(base):
     """OWASP WebGoat: register one user, scan signed in. Most lessons need interactive POST steps, so the checklist is small and honest."""
-    u, pw = "bench" + uuid.uuid4().hex[:6], "Bench#" + uuid.uuid4().hex[:8]
+    u, pw = "bench" + uuid.uuid4().hex[:6], "Bn" + uuid.uuid4().hex[:6]          # WebGoat accepts 6-10 character passwords
     r = httpx.post(base + "/WebGoat/register.mvc", data={"username": u, "password": pw, "matchingPassword": pw, "agree": "agree"}, timeout=60, follow_redirects=False)
     print(f"[setup] WebGoat register: HTTP {r.status_code}")
     cfg = AuthConfig([Account("user", u, pw)], base + "/WebGoat/login", "form")
