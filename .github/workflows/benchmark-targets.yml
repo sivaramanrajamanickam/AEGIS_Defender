@@ -1,0 +1,42 @@
+name: Benchmark AEGIS on OWASP Juice Shop and crAPI
+# Starts the two well-known deliberately vulnerable apps as throw-away containers on the runner's own localhost and runs AEGIS
+# (advanced profile, two test users, browser crawl, controlled access matrix) against them. Prints a scoreboard in the log.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  juice-shop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start Juice Shop
+        run: |
+          docker run -d --name juice -p 127.0.0.1:3000:3000 bkimminich/juice-shop
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/rest/admin/application-version && break; sleep 3; done
+      - name: AEGIS vs Juice Shop
+        run: python bench/run_bench.py juice http://127.0.0.1:3000
+  crapi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
+      - name: Start crAPI
+        run: |
+          mkdir -p /tmp/crapi && cd /tmp/crapi
+          curl -sfL -o docker-compose.yml https://raw.githubusercontent.com/OWASP/crAPI/main/deploy/docker/docker-compose.yml
+          docker compose -f docker-compose.yml --compatibility pull -q
+          docker compose -f docker-compose.yml --compatibility up -d
+          for i in $(seq 1 100); do curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8888/identity/api/auth/login -H 'Content-Type: application/json' -d '{"email":"x@x.com","password":"x"}' | grep -qE "^(400|401|403|404)$" && break; sleep 5; done
+          docker ps --format '{{.Names}} {{.Status}}'
+      - name: AEGIS vs crAPI
+        run: python bench/run_bench.py crapi http://127.0.0.1:8888
+      - if: failure()
+        run: cd /tmp/crapi && docker compose logs --tail 40 2>&1 | head -120
