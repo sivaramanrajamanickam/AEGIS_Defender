@@ -119,6 +119,7 @@ class CrawlResult:
     limit_hit: str = ""
     errors: int = 0
     texts: dict = field(default_factory=dict)       # url -> body (kept for analysis, trimmed)
+    api_urls: set = field(default_factory=set)      # XHR/fetch GET endpoints the page's JavaScript called (browser pass)
 
     def summary(self) -> str:
         sk = ", ".join(f"{n} {k}" for k, n in self.skipped.most_common()) or "none"

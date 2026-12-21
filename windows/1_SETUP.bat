@@ -55,10 +55,11 @@ echo.
 echo  Optional tools. AEGIS works without them: missing ones are shown as "not installed"
 echo  and the report lists what could not be tested. Heavy scanners ^(ZAP, Nuclei, testssl^)
 echo  are easiest to run for free in GitHub Actions instead of on this laptop.
+if defined AEGIS_INSTALL_TOOLS powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_tools.ps1"
 if not defined AEGIS_NONINTERACTIVE (
   where winget >nul 2>&1 && (
-    set /p A1="  Install Nmap ^(port scanner, free^)? [Y/N] "
-    if /i "%A1%"=="Y" winget install -e --id Insecure.Nmap --accept-package-agreements --accept-source-agreements
+    set /p A1="  Install the free scanner tools ^(Nuclei, Subfinder, httpx, Katana, gau, waybackurls, Gitleaks, Trivy, Nmap^)? [Y/N] "
+    if /i "%A1%"=="Y" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_tools.ps1"
     set /p A2="  Install Docker Desktop ^(lets AEGIS run ZAP/Nuclei locally; needs WSL2, ~2 GB^)? [Y/N] "
     if /i "%A2%"=="Y" winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
   )
@@ -70,6 +71,7 @@ echo   DONE. Next:
 echo     2_START_DASHBOARD.bat   - open the AEGIS dashboard
 echo     3_SCAN_WEBSITE.bat      - scan a client website
 echo     4_AUDIT_THIS_PC.bat     - check this computer's security
+echo     6_INSTALL_TOOLS.bat     - install / update the free scanner tools
 echo  ================================================================
 if not defined AEGIS_NONINTERACTIVE pause
 exit /b 0

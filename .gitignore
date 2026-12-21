@@ -12,3 +12,4 @@ build/
 /report.*
 .pytest_cache/
 .aegis_token
+/tools/bin/

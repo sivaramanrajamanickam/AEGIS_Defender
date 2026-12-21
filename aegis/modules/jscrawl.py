@@ -133,6 +133,7 @@ async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = Non
                     stats["new_pages"] += 1
                     queue.append(u)
         await browser.close()
+    res.api_urls |= set(stats["api_calls"])
     for u in sorted(stats["api_calls"]):
         aud.assets.append({"type": "endpoint", "value": u, "source": f"browser ({label})"})
     return stats

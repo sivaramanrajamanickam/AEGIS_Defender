@@ -535,3 +535,81 @@ def test_login_refuses_invalid_certificate_unless_allowed(tmp_path):
     s = next(a for a in wa.assets if a["type"] == "auth_session")
     srv.shutdown()
     assert s["ok"] and len(JsLogin.logins) == 1
+
+
+# ---------------------------------------------------------------- BOLA/IDOR, anonymous API, JWT checks ---
+import base64, hashlib, hmac
+
+
+def _b(d): return base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":")).encode()).rstrip(b"=").decode()
+SECRET = b"s3cret-for-test"
+
+
+class ApiApp(BaseHTTPRequestHandler):
+    """Single-page app + JSON API with the classic flaws: sequential ids with no ownership check, an open endpoint, a never-expiring
+    token with a role claim, and a server that accepts unsigned (alg=none) tokens."""
+    def log_message(self, *a): pass
+    def _j(self, obj, code=200):
+        body = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+    def _user(self):
+        h = self.headers.get("Authorization", "")
+        if not h.startswith("Bearer "): return None
+        try:
+            hh, pp, sig = h[7:].split("."); hdr = json.loads(base64.urlsafe_b64decode(hh + "==")); pl = json.loads(base64.urlsafe_b64decode(pp + "=="))
+        except Exception: return None
+        if hdr.get("alg") == "none": return pl                              # THE FLAW
+        good = base64.urlsafe_b64encode(hmac.new(SECRET, f"{hh}.{pp}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+        return pl if sig == good else None
+    def do_GET(self):
+        p = urlparse(self.path).path
+        if p == "/":
+            page = ("<html><title>App</title><script>const T=localStorage.getItem('t');const H=T?{Authorization:'Bearer '+T}:{};"
+                    "fetch('/api/students/12',{headers:H});fetch('/api/me',{headers:H});fetch('/api/open/news',{headers:H});</script>hello</html>")
+            body = page.encode(); self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body); return
+        if p == "/api/open/news": return self._j({"news": ["a" * 40, "b" * 40]})
+        u = self._user()
+        if not u: return self._j({"error": "unauthorised"}, 401)
+        m = re.fullmatch(r"/api/students/(\d+)", p)
+        if m:
+            n = int(m.group(1))
+            return self._j({"id": n, "name": f"Student {n}", "guardian": "x" * 30}) if 1 <= n <= 50 else self._j({"error": "not found"}, 404)
+        if p == "/api/me": return self._j({"me": u.get("sub")})
+        self._j({"error": "nf"}, 404)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); j = json.loads(self.rfile.read(n) or b"{}")
+        if self.path == "/api/login" and j.get("username") == "alice" and j.get("password") == "apipass-7Q!":
+            hh, pp = _b({"alg": "HS256", "typ": "JWT"}), _b({"sub": "alice", "role": "teacher"})
+            sig = base64.urlsafe_b64encode(hmac.new(SECRET, f"{hh}.{pp}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+            return self._j({"token": f"{hh}.{pp}.{sig}"})
+        self._j({"error": "bad"}, 401)
+
+
+@pytest.fixture
+def apiapp():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ApiApp)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_bola_anonymous_api_and_jwt_checks(apiapp):
+    cfg = AuthConfig([Account("user", "alice", "apipass-7Q!")], apiapp + "/api/login", "json")
+    wa = run(apiapp, profile="advanced", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 10, "max_depth": 1, "max_seconds": 40, "js": True})
+    t = titles(wa)
+    assert any("Possible BOLA/IDOR" in x and "/api/students/12" in x for x in t), t
+    assert any("answers WITHOUT logging in" in x and "/api/open/news" in x for x in t)
+    assert not any("WITHOUT logging in" in x and "/api/students" in x for x in t)       # protected endpoint is not reported as open
+    assert any("never expires" in x for x in t) and any("authorisation claims: role" in x for x in t)
+    assert any("UNSIGNED login token" in x for x in t)                                     # advanced profile: forged alg=none token accepted
+    blob = json.dumps([f.__dict__ for f in wa.findings], default=str) + json.dumps(wa.assets, default=str)
+    assert "Student 13" not in blob and "x" * 30 not in blob                                # records themselves are never stored
+    assert "apipass-7Q!" not in blob
+
+
+@pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
+def test_unsigned_token_test_needs_advanced_profile(apiapp):
+    cfg = AuthConfig([Account("user", "alice", "apipass-7Q!")], apiapp + "/api/login", "json")
+    wa = run(apiapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 10, "max_depth": 1, "max_seconds": 40, "js": True})
+    assert not any("UNSIGNED" in x for x in titles(wa))
+    assert any("Possible BOLA/IDOR" in x for x in titles(wa))                              # read-only access checks run at active_safe

@@ -336,6 +336,20 @@ class WebAuditor:
             self.details["authenticated"] += " Only one working account: access-control comparison between users/roles NOT performed (needs two accounts, e.g. user and admin)."
         if not self._auth:
             self.details["authenticated"] = self.details.get("authenticated", "") + " No account could be logged in, so nothing behind the login was assessed."
+        from . import access
+        for label, (s, res) in self._auth.items():
+            self.findings += await access.bola_neighbours(self, label, s, res)
+            self.findings += await access.anonymous_api(self, label, s, res)
+            self.findings += access.jwt_findings(self, label, s)
+            try:
+                fs, note = await access.jwt_none_test(self, label, s, res)
+                self.findings += fs
+                self.details["authenticated"] += f" [{label}] unsigned-token test: {note}."
+            except ScopeError:
+                pass                                          # advanced profile not authorised: test not run
+        if len(self._auth) >= 2:
+            self.findings += await access.api_cross_account(self, {k: v[0] for k, v in self._auth.items()}, {k: v[1] for k, v in self._auth.items()})
+        self.details["authenticated"] += " " + self.details.pop("access", "")
 
     async def check_probes(self):
         from . import probes

@@ -177,3 +177,8 @@ Settings: `AEGIS_TOKEN` (dashboard password), `AEGIS_DB` (database; default loca
 
 ## Legal reminder
 Only test systems you own or have written permission to test. Host audits of someone else's computer need their consent too.
+
+
+## Installing the scanner tools on Windows
+
+Run `windows\6_INSTALL_TOOLS.bat` (or answer Y in `1_SETUP.bat`). It downloads the official Windows builds of Nuclei, Subfinder, httpx, Katana, gau, waybackurls, Gitleaks and Trivy into `tools\bin`, checks each against the checksum file its authors publish (waybackurls publishes none, so it is flagged), and installs Nmap with winget. AEGIS finds `tools\bin` by itself. Not native on Windows: Semgrep and testssl.sh (use the GitHub Actions scan or WSL) and OWASP ZAP (Docker Desktop or GitHub Actions). httpx is saved as `httpx-toolkit.exe` so it does not clash with the Python `httpx` command.

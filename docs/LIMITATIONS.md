@@ -38,3 +38,21 @@
 
 ## Scope guard
 - Names are checked against private/non-public addresses when they are resolved (DNS-rebinding and cloud-metadata protection), and again on every redirect. A name whose answer changes between the check and the connection is a residual risk: for a hosted deployment also restrict outbound traffic at the firewall.
+
+
+## What AEGIS can and cannot detect for access control (IDOR / BOLA and related)
+
+| Issue | Detected? | How / why not |
+|---|---|---|
+| IDOR / BOLA on read requests (change `/api/students/12` to `13`) | **Candidates (needs_manual)** | Signed in as one account, AEGIS asks for the neighbouring id with the same session. It cannot know who is *meant* to see a record, so a human confirms. Answers that look like a single-page-app catch-all or the same page for any id are ignored. |
+| Role/function access between accounts, on pages | Yes (needs 2 accounts) | `cross_account` comparison. |
+| Role/function access between accounts, on API endpoints | Yes (needs 2 accounts) | Replays the API calls account A's pages made, using account B's session. |
+| API answers with no login | Yes | Replays signed-in API calls with no cookie/token; confirmed when the same data comes back. |
+| Weak or forgeable JWT (no expiry, secrets in claims, `alg: none`) | Yes | Passive token analysis; the unsigned-token test needs the advanced profile + approval and one GET. |
+| Same checks for POST/PUT/PATCH/DELETE (changing or deleting someone else's data) | **No** | Needs a separate, explicitly authorised mode with disposable test data; AEGIS never sends state-changing requests. |
+| Mass assignment, business-logic abuse, price/quantity tampering | No | Manual testing. |
+| CSRF | Indicators only | Forms without a token and cookies without SameSite are reported; exploitability is not proven. |
+| OAuth / SAML / MFA flaws, account enumeration, password-reset flaws | No | Manual testing. |
+| GraphQL authorisation, WebSocket, DOM-XSS, SSRF call-backs, hidden-parameter discovery | No | Not built. |
+
+A clean result never proves a site has no access-control flaw.

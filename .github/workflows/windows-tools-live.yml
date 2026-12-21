@@ -1,0 +1,39 @@
+name: Windows tool installer live verification
+# Runs windows/install_tools.ps1 on a real Windows machine and checks that AEGIS sees every installed tool.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["windows/install_tools.ps1", "windows/6_INSTALL_TOOLS.bat", "windows/1_SETUP.bat", "aegis/registry.py", ".github/workflows/windows-tools-live.yml"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install AEGIS
+        shell: cmd
+        env: {AEGIS_NONINTERACTIVE: "1"}
+        run: call windows\1_SETUP.bat
+      - name: "Install the scanner tools (Nmap skipped here, it needs winget)"
+        shell: pwsh
+        env: {GITHUB_TOKEN: "${{ github.token }}"}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File windows\install_tools.ps1 -SkipNmap
+      - name: Each tool must run, and AEGIS must find it
+        shell: pwsh
+        run: |
+          $fail = 0
+          foreach ($t in 'nuclei','subfinder','httpx-toolkit','katana','gau','waybackurls','gitleaks','trivy') {
+            $p = Join-Path $PWD "tools\bin\$t.exe"
+            if (-not (Test-Path $p)) { "MISSING $t"; $fail++; continue }
+            "{0}: {1} bytes" -f $t, (Get-Item $p).Length
+          }
+          & tools\bin\nuclei.exe -version 2>&1 | Select-Object -First 2
+          & tools\bin\katana.exe -version 2>&1 | Select-Object -First 2
+          & tools\bin\gitleaks.exe version 2>&1 | Select-Object -First 2
+          & tools\bin\trivy.exe --version 2>&1 | Select-Object -First 2
+          .venv\Scripts\aegis.exe tools
+          if ($fail -gt 0) { throw "$fail tool(s) missing" }

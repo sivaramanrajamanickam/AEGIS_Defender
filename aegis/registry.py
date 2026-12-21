@@ -6,6 +6,7 @@ never counted as coverage.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,6 +15,19 @@ from pathlib import Path
 import yaml
 
 REG_PATH = Path(__file__).parent / "registry" / "tools.yaml"
+
+
+def _extend_path() -> None:
+    """Tools installed by windows/install_tools.ps1 live in <project>/tools/bin; Nmap has its own folder. Add them to THIS process's PATH only."""
+    root = Path(__file__).resolve().parent.parent
+    extra = [root / "tools" / "bin", Path(r"C:\Program Files (x86)\Nmap"), Path(r"C:\Program Files\Nmap")]
+    cur = os.environ.get("PATH", "").split(os.pathsep)
+    add = [str(p) for p in extra if p.is_dir() and str(p) not in cur]
+    if add:
+        os.environ["PATH"] = os.pathsep.join(cur + add)
+
+
+_extend_path()
 
 
 @dataclass
