@@ -160,6 +160,24 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                                    evidence=f"Sent a harmless marker containing quote and angle-bracket characters in '{name}' ({label} session); the response contained it unchanged.",
                                    impact="If the reflected context allows script, an attacker can run JavaScript in a victim's browser (session theft, actions as the user).",
                                    remediation="Encode output for its context (HTML-escape), use a template engine with auto-escaping, add a strict CSP."))
+            if not any(f.rule_id == f"probe:reflect:{urlparse(url).path}:{name}" for f in out):
+                try:
+                    pl = canary + "ok"
+                    r0 = await aud.get(_with(url, name, pl), client=client)
+                    if r0 is not None and "html" in r0.headers.get("content-type", "") and pl in r0.text[:600_000]:      # the value is echoed: try filter-bypass shapes (mixed case, other tags)
+                        for var in (f"<ScRiPt>{canary}</sCrIpT>", f'"><svg onload={canary}>', f"'><img src=x onerror={canary}>", f"<iMg src=x oNerRor={canary}>"):
+                            rv = await aud.get(_with(url, name, var), client=client)
+                            if rv is not None and var in rv.text[:600_000]:
+                                out.append(Finding(title=f"Input '{name}' is reflected with active HTML (possible XSS, filter bypass shape)", category="injection", severity="medium", asset=aud.host, source="aegis-probe",
+                                                   url=url.split("?")[0], rule_id=f"probe:reflect:{urlparse(url).path}:{name}", confidence="medium", verification=LIKELY, cwe=["CWE-79"],
+                                                   evidence=f"A harmless script/element shape ({var[:24]}...) sent in '{name}' ({label} session) came back unchanged. It only refers to AEGIS' own marker; nothing meaningful runs.",
+                                                   impact="If the page does not encode it, an attacker can run JavaScript in a victim's browser.",
+                                                   remediation="Encode output for its context instead of filtering tags; use auto-escaping templates and a strict CSP."))
+                                break
+                except ScopeError:
+                    raise
+                except Exception:
+                    pass
             r = await aud.get(_with(url, name, "1'"), client=client)
             if r is not None:
                 m = SQL_ERR.search(r.text[:300_000])
