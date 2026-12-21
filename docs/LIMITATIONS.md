@@ -49,10 +49,15 @@
 | Role/function access between accounts, on API endpoints | Yes (needs 2 accounts) | Replays the API calls account A's pages made, using account B's session. |
 | API answers with no login | Yes | Replays signed-in API calls with no cookie/token; confirmed when the same data comes back. |
 | Weak or forgeable JWT (no expiry, secrets in claims, `alg: none`) | Yes | Passive token analysis; the unsigned-token test needs the advanced profile + approval and one GET. |
-| Same checks for POST/PUT/PATCH/DELETE (changing or deleting someone else's data) | **No** | Needs a separate, explicitly authorised mode with disposable test data; AEGIS never sends state-changing requests. |
-| Mass assignment, business-logic abuse, price/quantity tampering | No | Manual testing. |
-| CSRF | Indicators only | Forms without a token and cookies without SameSite are reported; exploitability is not proven. |
-| OAuth / SAML / MFA flaws, account enumeration, password-reset flaws | No | Manual testing. |
-| GraphQL authorisation, WebSocket, DOM-XSS, SSRF call-backs, hidden-parameter discovery | No | Not built. |
+| Same checks for POST/PUT/PATCH/DELETE (changing or deleting someone else's data) | **Yes, in the controlled mode only** | Needs advanced profile + approval + a manifest of disposable test records (see LAB_AND_TESTING.md). Only the records you name are touched; otherwise AEGIS sends no state-changing requests. |
+| Mass assignment | Yes (controlled mode) | Profile update with a protected field, verified by re-read, then restored. |
+| Business-logic abuse, price/quantity tampering | No | Manual testing. |
+| CSRF | Indicators + server-side proof (controlled mode) | A write sent with only the cookie and a foreign Origin; severity lowered when the cookie is SameSite Lax/Strict. |
+| Account enumeration | Yes (controlled mode) | Two failed logins compared. |
+| OAuth / SAML / MFA flaws, password-reset flaws | No | Manual testing. |
+| GraphQL authorisation | Only for queries listed in the manifest | Listed queries are replayed per identity. |
+| DOM-XSS / reflected XSS runtime proof | Yes (advanced + JS crawl) | Marker payload executed in a real browser. |
+| SSRF | Yes (controlled mode, call-back on this computer) | Remote targets need an external call-back service. |
+| WebSocket, hidden-parameter discovery, stored XSS, file upload | No | Not built. |
 
 A clean result never proves a site has no access-control flaw.

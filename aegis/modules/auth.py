@@ -65,6 +65,8 @@ class AuthConfig:
     allow_invalid_tls: bool = False  # default: refuse to send credentials/tokens to a site whose certificate does not verify
     verify_url: str = ""             # optional identity check after login, e.g. /api/me (path or full URL) - must answer 200 while signed in
     verify_text: str = ""            # optional text that the verify_url answer must contain, e.g. the account's username
+    manifest: dict | None = None     # controlled-testing manifest (identities, seeded resources, ownership): see modules/interaction_engine.py
+    write_approved: bool = False     # operator approval for state-changing test requests (needs profile advanced + a manifest that says disposable: true)
 
     def secrets(self) -> list[str]:
         return [s for a in self.accounts for s in a.secrets()]
@@ -179,6 +181,9 @@ async def login(aud, cfg: AuthConfig, acct: Account, known_forms: list[dict]) ->
         if bad:
             return Session(account=acct, detail=bad)
     s = await _login_inner(aud, cfg, acct, known_forms)
+    if cfg.login_mode == "manual":
+        s.detail += (" [STATUS: UNTESTED LIVE - the visible-window login has been exercised only with a simulated person in automated tests, not on a real staging site. "
+                     "Until you have tried it once with a throw-away test account (check the cookie/storage capture and that nothing secret appears in the report), treat everything found through it as needing manual confirmation.]")
     if s.ok and cfg.verify_url:
         u = cfg.verify_url if cfg.verify_url.startswith("http") else aud.base + "/" + cfg.verify_url.lstrip("/")
         secrets = cfg.secrets() + s.extra_secrets + ([s.token] if s.token else [])

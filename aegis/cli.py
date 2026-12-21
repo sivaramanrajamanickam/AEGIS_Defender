@@ -29,6 +29,16 @@ def cmd_tools(a):
     return 0
 
 
+def cmd_lab(a):
+    from .lab.app import serve
+    serve(a.mode, a.port); return 0
+
+
+def cmd_selftest(a):
+    from .lab.selftest import run_selftest
+    return run_selftest(browser=not a.no_browser)
+
+
 def cmd_scan(a):
     store = Store()
     scope = Scope(include_hosts=a.include or [__import__("urllib.parse", fromlist=["x"]).urlparse(a.url).hostname],
@@ -61,6 +71,19 @@ def cmd_scan(a):
         auth_cfg.allow_invalid_tls, auth_cfg.verify_url, auth_cfg.verify_text = a.allow_invalid_tls, a.verify_url or "", a.verify_text or ""
         if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
             print("REFUSED: give BOTH --user-selector and --pass-selector, or neither.", file=sys.stderr); return 2
+        if a.manifest:
+            from .modules import identity_matrix
+            try:
+                auth_cfg.manifest = json.load(open(a.manifest, encoding="utf-8"))
+                identity_matrix.parse(auth_cfg.manifest, [x.label for x in accts])
+            except (OSError, ValueError) as e:
+                print(f"REFUSED: test manifest: {e}", file=sys.stderr); return 2
+            if a.approve_write_tests:
+                if not (a.profile == "advanced" and a.approve_advanced and auth_cfg.manifest.get("disposable") is True):
+                    print('REFUSED: --approve-write-tests needs --profile advanced --approve-advanced and a manifest with "disposable": true.', file=sys.stderr); return 2
+                auth_cfg.write_approved = True
+    if a.approve_write_tests and not (a.manifest and a.account):
+        print("REFUSED: --approve-write-tests needs --account (two or more) and --manifest.", file=sys.stderr); return 2
     try:
         tid = register_target(store, a.url, scope, auth, a.project)
     except ScopeError as e:
@@ -177,6 +200,8 @@ def main(argv=None):
     s.add_argument("--verify-url", help="After login, this path/URL (e.g. /api/me) must answer 200 while signed in, or the login is NOT accepted"); s.add_argument("--verify-text", help="Text that the --verify-url answer must contain (e.g. the username)")
     s.add_argument("--allow-invalid-tls", action="store_true", help="Allow signed-in testing on a site whose certificate does not verify (test copies only)")
     s.add_argument("--user-selector", help="Browser login: CSS selector of the username box, e.g. '#credential'"); s.add_argument("--pass-selector", help="Browser login: CSS selector of the password box, e.g. '#password'"); s.add_argument("--submit-selector", help="Browser login: CSS selector of the login button (optional)")
+    s.add_argument("--manifest", help="JSON file naming the identities, the seeded disposable test records and who owns them (see docs/LAB_AND_TESTING.md)")
+    s.add_argument("--approve-write-tests", action="store_true", help="Allow POST/PUT/PATCH/DELETE test requests on the manifest's disposable records (needs advanced + approval)")
     s.set_defaults(f=cmd_scan)
     r = sp.add_parser("report"); r.add_argument("scan_id"); r.add_argument("--format", choices=["html", "json", "csv"], default="html")
     r.add_argument("--previous", help="Earlier scan id to compare against"); r.add_argument("--out"); r.set_defaults(f=cmd_report)
@@ -196,6 +221,9 @@ def main(argv=None):
     m = sp.add_parser("malware-scan", help="Scan a folder (web root, uploads, downloads) for malware indicators")
     m.add_argument("path"); m.add_argument("--authorised-by", default="self"); m.add_argument("--statement", default="Malware scan of folder by its owner")
     m.add_argument("--out"); m.set_defaults(f=cmd_malware)
+    lb = sp.add_parser("lab", help="Run the sample vulnerable school app (SAMPLE data, local only) for practice and for checking AEGIS")
+    lb.add_argument("--mode", choices=["vulnerable", "secure"], default="vulnerable"); lb.add_argument("--port", type=int, default=8099); lb.set_defaults(f=cmd_lab)
+    st = sp.add_parser("selftest", help="Run AEGIS against the sample lab (vulnerable and fixed) and print what it found and missed"); st.add_argument("--no-browser", action="store_true"); st.set_defaults(f=cmd_selftest)
     sv = sp.add_parser("serve", help="Dashboard + API"); sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--port", type=int, default=8080); sv.set_defaults(f=cmd_serve)
     a = p.parse_args(argv)
     return a.f(a)

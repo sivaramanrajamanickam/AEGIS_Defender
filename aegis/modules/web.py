@@ -229,6 +229,8 @@ class WebAuditor:
             else:
                 self.checks.append(CheckRecord("authenticated", "authenticated", "skipped", "no test account supplied: only what a visitor can reach was assessed"))
             steps.append(("param-probes", "injection", "advanced", self.check_probes))
+            if self.crawl_opts.get("js"):
+                steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
             try:
                 for cid, cat, prof, fn in steps:
                     await self._run_check(cid, cat, prof, fn)
@@ -338,6 +340,7 @@ class WebAuditor:
             self.details["authenticated"] = self.details.get("authenticated", "") + " No account could be logged in, so nothing behind the login was assessed."
         from . import access
         for label, (s, res) in self._auth.items():
+            self.findings += await access.openapi_discover(self, label, s, res)
             self.findings += await access.bola_neighbours(self, label, s, res)
             self.findings += await access.anonymous_api(self, label, s, res)
             self.findings += access.jwt_findings(self, label, s)
@@ -350,6 +353,26 @@ class WebAuditor:
         if len(self._auth) >= 2:
             self.findings += await access.api_cross_account(self, {k: v[0] for k, v in self._auth.items()}, {k: v[1] for k, v in self._auth.items()})
         self.details["authenticated"] += " " + self.details.pop("access", "")
+        if self.auth_cfg and self.auth_cfg.manifest and self._auth:
+            from . import interaction_engine
+            fs, summary, table = await interaction_engine.run(self, self._auth)
+            self.findings += fs
+            self.details["authenticated"] += " [" + summary + "]"
+            if table:
+                self.assets.append({"type": "access_matrix", "value": "identity x resource", "matrix": table})
+
+    async def check_domxss(self):
+        from . import domxss, auth
+        if not self.crawl_res:
+            self.details["runtime-xss"] = "no crawl result to test"
+            return
+        fs, note = await domxss.run(self, self.crawl_res)
+        self.findings += fs
+        self.details["runtime-xss"] = note
+        for label, (s, res) in self._auth.items():
+            fs2, note2 = await domxss.run(self, res, cookies=auth._cookie_dict(s.client))
+            self.findings += fs2
+            self.details["runtime-xss"] += f" | signed in as {label}: {note2}"
 
     async def check_probes(self):
         from . import probes

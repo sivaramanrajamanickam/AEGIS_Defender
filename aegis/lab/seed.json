@@ -1,0 +1,18 @@
+{
+  "_note": "SAMPLE DATA ONLY. Invented people, invented documents, invented passwords. Safe to publish; never use these passwords anywhere real.",
+  "users": [
+    {"id": 1, "username": "alice", "password": "Alice-Demo-1!", "role": "user",  "nickname": "Alice (sample teacher)"},
+    {"id": 2, "username": "bob",   "password": "Bob-Demo-2!",   "role": "user",  "nickname": "Bob (sample teacher)"},
+    {"id": 3, "username": "admin", "password": "Admin-Demo-3!", "role": "admin", "nickname": "Sample administrator"}
+  ],
+  "documents": [
+    {"id": 1, "owner": 1, "title": "Class 3A attendance (SAMPLE)",      "body": "SAMPLE: Ali bin Abu present; Siti binti Ahmad absent (medical certificate)."},
+    {"id": 2, "owner": 1, "title": "Class 3A exam marks (SAMPLE)",      "body": "SAMPLE: Maths 71, Science 64, English 80 (invented pupil, invented marks)."},
+    {"id": 3, "owner": 1, "title": "Parent contact list (SAMPLE)",      "body": "SAMPLE: parent-of-Ali 012-000 0001 (invented number)."},
+    {"id": 4, "owner": 2, "title": "Class 4B attendance (SAMPLE)",      "body": "SAMPLE: Chong present; Devi present; Farid absent."},
+    {"id": 5, "owner": 2, "title": "Class 4B disciplinary notes (SAMPLE)", "body": "SAMPLE: Confidential note about an invented pupil."},
+    {"id": 6, "owner": 2, "title": "Class 4B exam marks (SAMPLE)",      "body": "SAMPLE: Maths 55, Science 90, English 62."},
+    {"id": 7, "owner": 3, "title": "Staff salary sheet (SAMPLE)",       "body": "SAMPLE: teacher grade DG41 = 0000 (invented)."},
+    {"id": 8, "owner": 3, "title": "School bank reference (SAMPLE)",    "body": "SAMPLE: account 0000-0000 (invented)."}
+  ]
+}

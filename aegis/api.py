@@ -73,6 +73,8 @@ class ScanReq(BaseModel):
     verify_url: str = ""
     verify_text: str = ""
     js_crawl: bool = False                  # also explore JavaScript-built pages with a headless browser (needs Playwright)
+    manifest: dict | None = None            # controlled-testing manifest (identities, seeded test records, ownership)
+    approve_write_tests: bool = False       # operator approves state-changing test requests on the manifest's disposable records
     zap_active: bool = False                # ZAP full active attack scan (advanced + approval only)
 
 
@@ -131,7 +133,20 @@ async def start(req: ScanReq):
         if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
             raise HTTPException(400, "Give BOTH the username box and the password box (e.g. #credential and #password), or neither.")
         auth_cfg.allow_invalid_tls, auth_cfg.verify_url, auth_cfg.verify_text = req.allow_invalid_tls, req.verify_url.strip()[:300], req.verify_text.strip()[:200]
-        store.audit("auth_accounts_declared", f"{req.url} labels={[a.label for a in auth_cfg.accounts]} (credentials held in memory only)")
+        if req.manifest:
+            from .modules import identity_matrix
+            try:
+                identity_matrix.parse(req.manifest, [a.label for a in auth_cfg.accounts])
+            except ValueError as e:
+                raise HTTPException(400, f"Test manifest: {e}")
+            auth_cfg.manifest = req.manifest
+            if req.approve_write_tests:
+                bad = [m for ok, m in ((req.profile == "advanced" and req.advanced_approved, 'set "How deep?" to Advanced and tick the Advanced approval box'),
+                                       (req.manifest.get("disposable") is True, 'the manifest must contain "disposable": true (the records are throw-away test data)')) if not ok]
+                if bad:
+                    raise HTTPException(400, "Write tests are not started - please " + " and ".join(bad) + ".")
+                auth_cfg.write_approved = True
+        store.audit("auth_accounts_declared", f"{req.url} labels={[a.label for a in auth_cfg.accounts]} manifest={bool(auth_cfg.manifest)} write_tests={auth_cfg.write_approved} (credentials held in memory only)")
     try:
         scope = Scope(include_hosts=req.include or [urlparse(req.url).hostname], exclude_hosts=req.exclude_hosts,
                       exclude_paths=req.exclude_paths, max_rps=req.max_rps)

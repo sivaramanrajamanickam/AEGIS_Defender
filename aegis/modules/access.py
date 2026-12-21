@@ -72,10 +72,20 @@ def _candidate_urls(res) -> list[str]:
 
 async def bola_neighbours(aud, label: str, s, res, cap: int = 25) -> list[Finding]:
     """Signed in as ONE account: does the id in the URL decide which record I get? Fetch the neighbouring id with the same session."""
+    man = (aud.auth_cfg.manifest or {}) if aud.auth_cfg else {}
+    if label in man.get("privileged", []):
+        return []                                    # an administrator is meant to see other records
+    covered = set()
+    for r in man.get("resources", []):
+        for k in ("read", "write", "delete"):
+            q = r.get(k)
+            q = q if isinstance(q, str) else (q or {}).get("url", "")
+            if q:
+                covered.add(_pattern(q if q.startswith("http") else aud.base + "/" + q.lstrip("/")))
     pats: dict = {}
     for u in _candidate_urls(res):
         sl = _slots(u)
-        if sl:
+        if sl and _pattern(u) not in covered:        # ground truth from the manifest replaces the guess for these URLs
             pats.setdefault(_pattern(u), (u, sl[0]))
     out, tested = [], 0
     for pat, (u, slot) in list(pats.items())[:cap]:
@@ -147,7 +157,8 @@ async def api_cross_account(aud, sessions: dict, results: dict, cap: int = 40) -
 async def anonymous_api(aud, label: str, s, res, cap: int = 30) -> list[Finding]:
     """API endpoints the signed-in session used: do they return the same data with NO session at all?"""
     out = []
-    for u in sorted(res.api_urls)[:cap]:
+    public = list((aud.auth_cfg.manifest or {}).get("public_paths", [])) if aud.auth_cfg else []        # endpoints the client says are public on purpose
+    for u in [x for x in sorted(res.api_urls) if urlparse(x).path not in public][:cap]:
         ra = await aud.get(u, client=s.client)
         if not _body_ok(ra) or _kind(ra) != "json":
             continue
@@ -251,3 +262,40 @@ async def jwt_none_test(aud, label: str, s, res) -> tuple[list[Finding], str]:
                         impact="Anyone can forge a login token for any user, including administrators, without knowing any secret.",
                         remediation="Reject tokens with alg 'none' and always verify the signature with a fixed, expected algorithm on the server (update the JWT library).")], "unsigned token ACCEPTED"
     return [], "unsigned token refused (good)" if not _body_ok(fake) else "endpoint ignores tokens: test inconclusive"
+
+
+# ------------------------------------------------------------------------------------------ OpenAPI ---
+SPEC_PATHS = ("/openapi.json", "/swagger.json", "/v3/api-docs", "/api-docs", "/api/openapi.json", "/swagger/v1/swagger.json")
+
+
+async def openapi_discover(aud, label: str, s, res) -> list[Finding]:
+    """If the site publishes an OpenAPI/Swagger description, add its GET endpoints to the list the access checks use, and note write operations that declare no security."""
+    out = []
+    for sp in SPEC_PATHS:
+        r = await aud.get(aud.base + sp, client=s.client)
+        if r is None or r.status_code != 200 or "json" not in r.headers.get("content-type", "").lower():
+            continue
+        try:
+            spec = r.json()
+            paths = spec["paths"]
+        except Exception:
+            continue
+        gsec = bool(spec.get("security"))
+        added, open_writes = 0, []
+        for pth, ops in paths.items():
+            if not isinstance(ops, dict):
+                continue
+            url = aud.base + re.sub(r"\{[^}]+\}", "1", pth)
+            if "get" in ops and url not in res.api_urls and len(res.api_urls) < 200:
+                res.api_urls.add(url)
+                added += 1
+            for m in ("post", "put", "patch", "delete"):
+                op = ops.get(m)
+                if isinstance(op, dict) and not op.get("security") and not gsec:
+                    open_writes.append(f"{m.upper()} {pth}")
+        out.append(Finding(title=f"API description (OpenAPI) is public at {sp}: {len(paths)} operations listed", category="api", severity="low", asset=aud.host, source="aegis-access",
+                           url=aud.base + sp, rule_id=f"api:openapi-public:{sp}", confidence="high", verification=V.CONFIRMED.value, cwe=["CWE-200"],
+                           evidence=f"The API description answers without special access; {added} GET endpoints were added to the access checks." + (f" Write operations that declare no security: {', '.join(open_writes[:8])}." if open_writes else ""),
+                           impact="It hands attackers a complete map of the API, including admin and write operations.", remediation="Publish the description only to people who need it (staff, partners), not on the public internet in production."))
+        break
+    return out
