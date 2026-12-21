@@ -17,9 +17,9 @@ from ..models import Finding, Verification as V
 from ..scope import ScopeError
 
 CONF, LIKELY = V.CONFIRMED.value, V.LIKELY.value
-REDIRECT_PARAM = re.compile(r"(?i)^(url|next|redirect|redirect_uri|redirect_url|return|returnurl|return_to|goto|dest|destination|continue|target|to|redir|callback|forward|link)$")
+REDIRECT_PARAM = re.compile(r"(?i)^(u|go|jump|out|back|ru|r_url|url|next|redirect|redirect_uri|redirect_url|return|returnurl|return_to|goto|dest|destination|continue|target|to|redir|callback|forward|link)$")
 SQL_ERR = re.compile(r"(?i)(You have an error in your SQL syntax|SQLSTATE\[|ORA-\d{5}|Unclosed quotation mark|PG::\w+Error|pg_query\(\)|sqlite3?\.OperationalError|SQLite3::|SQLITE_ERROR|SequelizeDatabaseError|SQLITE_\w+:|sequelize/lib/dialects|dialects/(sqlite|mysql|postgres)/query|sqlalchemy\.exc\.|psycopg2\.errors|org\.hibernate\.exception|java\.sql\.SQL\w*Exception|"
-                     r"syntax error at or near|mysqli?_(query|fetch)|Microsoft OLE DB|ODBC SQL Server Driver|Incorrect syntax near|quoted string not properly terminated)")
+                     r"unrecognized token|incomplete input|(database|sql|query) error.{0,120}(syntax|near|unterminated|unclosed)|near \"[^\"]{0,40}\": syntax error|syntax error at or near|mysqli?_(query|fetch)|Microsoft OLE DB|ODBC SQL Server Driver|Incorrect syntax near|quoted string not properly terminated)")
 EXTERNAL = "https://aegis-redirect-test.invalid/x"       # .invalid can never resolve, so nothing external is ever contacted
 
 
@@ -124,8 +124,8 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
         canary = "aegis" + secrets.token_hex(3)
         try:
             base = await aud.get(url, client=client)
-            if base is None or base.status_code >= 500:
-                continue
+            if base is None:
+                continue                      # a 5xx baseline is kept: many endpoints answer 500 to a dummy value, and the probes compare against that text
             base_txt = base.text[:300_000]
             probe = canary + '"\'<' + canary[-3:] + ">"
             r = await aud.get(_with(url, name, probe), client=client)
@@ -166,6 +166,27 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                                            impact="An attacker can run any command on the server: full takeover.",
                                            remediation="Never pass request values to a shell. Use the language's library functions or an argument list without a shell, and validate the value against a strict allow-list."))
                         break
+            if not re.fullmatch(r"(?i)(submit|login|btn|button|action|token|user_token)", name):
+                m1, m2 = secrets.token_hex(2), secrets.token_hex(2)
+                for syn, pre in (("{{3*13}}", "tpl"), ("${3*13}", "tpl"), ("<%= 3*13 %>", "tpl"), ("{{'7'*3}}", "rep")):
+                    r = await aud.get(_with(url, name, f"{m1}{syn}{m2}"), client=client)
+                    want = f"{m1}39{m2}" if pre == "tpl" else f"{m1}777{m2}"
+                    if r is not None and want in r.text[:300_000]:
+                        out.append(Finding(title=f"Parameter '{name}' is evaluated by a template engine (server-side template injection)", category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                           url=url.split("?")[0], rule_id=f"probe:ssti:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-1336", "CWE-94"],
+                                           evidence=f"Sending '{syn}' (arithmetic only) in '{name}' made the page print the computed result between two markers. Nothing else was run.",
+                                           impact="Template injection normally leads to running any code on the server.",
+                                           remediation="Never build a template from request text. Pass values to a fixed template as data, and use a sandboxed engine if users must write templates."))
+                        break
+                k1, k2 = 7, 191
+                r0 = await aud.get(_with(url, name, "7"), client=client)
+                r = await aud.get(_with(url, name, f"{k1}*{k2}"), client=client)
+                if r is not None and str(k1 * k2) in r.text[:300_000] and not (r0 is not None and str(k1 * k2) in r0.text[:300_000]):
+                    out.append(Finding(title=f"Parameter '{name}' is evaluated as code (code injection)", category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                       url=url.split("?")[0], rule_id=f"probe:codeinj:{urlparse(url).path}:{name}", confidence="medium", verification=LIKELY, cwe=["CWE-94"],
+                                       evidence=f"Sending the arithmetic '{k1}*{k2}' in '{name}' returned {k1 * k2}, which means the server computed it. Nothing else was run.",
+                                       impact="An attacker can usually run any code on the server.",
+                                       remediation="Never evaluate request text (eval/exec/compile). Parse the value with a strict parser or a fixed list of operations."))
             if lst and URL_PARAM.search(name):
                 tok = "aegis-" + secrets.token_hex(4)
                 for addr in lst.addresses():
@@ -192,7 +213,7 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                 aud.g.check_url(_with(url, name, EXTERNAL).split("?")[0])
                 await aud.g.throttle()
                 orig = dict(parse_qsl(urlparse(url).query)).get(name, "")
-                tries = [(EXTERNAL, "")]
+                tries = [(EXTERNAL, ""), ("//aegis-redirect-test.invalid/x", " (protocol-relative form: the check only rejects http:// and https://)")]
                 if orig.startswith(("http://", "https://")):          # the app allow-lists some address: test the classic substring bypasses with that very address
                     tries += [(f"https://aegis-redirect-test.invalid/?{orig}", " (bypasses the allow-list: the check only looks for an approved address anywhere in the text)"),
                               (f"https://aegis-redirect-test.invalid/#{orig}", " (bypasses the allow-list via the fragment)")]
@@ -287,6 +308,121 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                 continue
             except Exception:
                 continue
+    return out, n
+
+
+async def run_posts(aud, client, res, label="anonymous", cap=14) -> tuple[list[Finding], int]:
+    """POST endpoints given by the operator (API description) or found as forms: XML body (entity processing / XXE) and JSON body (quote -> database error,
+    echo arithmetic). POST changes state, so only with approved write tests. Nothing is stored or executed beyond the harmless markers."""
+    out: list[Finding] = []
+    cfg = getattr(aud, "auth_cfg", None)
+    if not (cfg and getattr(cfg, "write_approved", False)):
+        return out, 0
+    aud.g.require_profile("advanced")
+    n = 0
+    seen = set()
+    tgt = [(u, []) for u in sorted(getattr(res, "post_endpoints", ()))]
+    tgt += [(f["action_url"], [x["name"] for x in f["inputs"] if x["name"] and x["type"] in ("text", "search", "textarea", "input", "")]) for f in res.forms if f["method"] == "post" and f.get("id") == "seed"]
+    for url, fields in tgt:
+        key = url.split("?")[0]
+        if key in seen or n >= cap:
+            continue
+        seen.add(key)
+        n += 1
+        try:
+            tag = "AEGIS" + secrets.token_hex(3)
+            ent = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "{tag}">]><r><a>&x;</a><name>&x;</name></r>'
+            r = await aud.get(key, method="POST", client=client, content=ent, headers={"Content-Type": "application/xml"})
+            if r is not None and tag in r.text[:300_000] and f"&x;" not in r.text[:300_000]:
+                ev = f"An XML body with a harmless internal entity was accepted and the entity was expanded in the answer ({label} session)."
+                conf, ver = "medium", LIKELY
+                rf = await aud.get(key, method="POST", client=client, content='<?xml version="1.0"?><!DOCTYPE r [<!ENTITY y SYSTEM "file:///etc/passwd">]><r><a>&y;</a><name>&y;</name></r>', headers={"Content-Type": "application/xml"})
+                if rf is not None and PASSWD.search(rf.text[:300_000]):
+                    ev += " A second request with an external file entity made the page return a world-readable system file (only the fact is stored)."
+                    conf, ver = "high", CONF
+                out.append(Finding(title="The XML parser expands entities from the request (XXE)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                   url=key, rule_id=f"probe:xxe:{urlparse(key).path}", confidence=conf, verification=ver, cwe=["CWE-611"], evidence=ev,
+                                   impact="Attackers can make the server read local files, call internal addresses or exhaust memory (entity expansion).",
+                                   remediation="Disable DTDs and external entities in the XML parser (e.g. defusedxml in Python, FEATURE_SECURE_PROCESSING in Java), or switch to JSON."))
+            # multipart XML upload: fields come from the endpoint's own GET page (a file input), never guessed
+            try:
+                from . import crawler as _cr
+                pg = await aud.get(key, client=client)
+                if pg is not None and "html" in pg.headers.get("content-type", ""):
+                    for f2 in _cr.parse_html(pg.text[:300_000]).forms:
+                        for fi in [x for x in f2["inputs"] if x["type"] == "file" and x["name"]]:
+                            t3 = "AEGIS" + secrets.token_hex(3)
+                            doc = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "{t3}">]><r><a>&x;</a><name>&x;</name></r>'
+                            r = await aud.get(key, method="POST", client=client, files={fi["name"]: ("a.xml", doc.encode(), "application/xml")})
+                            if r is not None and t3 in r.text[:300_000] and "&x;" not in r.text[:300_000]:
+                                out.append(Finding(title="The XML parser expands entities from an uploaded file (XXE)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                                   url=key, rule_id=f"probe:xxe:{urlparse(key).path}", confidence="medium", verification=LIKELY, cwe=["CWE-611"],
+                                                   evidence=f"An uploaded XML file with a harmless internal entity was parsed and the entity expanded in the answer ({label} session).",
+                                                   impact="Attackers can make the server read local files, call internal addresses or exhaust memory.",
+                                                   remediation="Disable DTDs and external entities in the XML parser (defusedxml / FEATURE_SECURE_PROCESSING)."))
+            except ScopeError:
+                raise
+            except Exception:
+                pass
+            # login bypass: a wrong-password baseline versus injection payloads (SQL quote logic and NoSQL operators), only on endpoints that look like a sign-in
+            if re.search(r"(?i)login|signin|auth|session", key):
+                uk = next((f for f in fields if re.search(r"(?i)user|name|email|login", f)), None)
+                pk = next((f for f in fields if re.search(r"(?i)pass|pwd", f)), None) or ("password" if uk else None)
+                if uk and pk:
+                    async def attempt(u, pw, js):
+                        kw = {"json": {uk: u, pk: pw}} if js else {"data": {uk: u, pk: pw}}
+                        aud.g.check_url(key)
+                        await aud.g.throttle()
+                        try:
+                            return await client.post(key, follow_redirects=False, **kw)      # no redirect following: the redirect itself is the evidence
+                        except Exception:
+                            return None
+                    for js in (False, True):
+                        b = await attempt("aegis-nobody", "aegis-wrong", js)
+                        if b is None:
+                            continue
+                        cands = [("' OR '1'='1' -- ", "x", "an always-true SQL condition"), ("admin' -- ", "x", "a SQL comment that drops the password check")]
+                        if js:
+                            cands += [({"$ne": None}, {"$ne": None}, "NoSQL 'not equal' operators instead of text")]
+                        for u, pw, why in cands:
+                            r = await attempt(u, pw, js)
+                            if r is None:
+                                continue
+                            loc = r.headers.get("location", "")
+                            ok_status = r.status_code < 400 and b.status_code >= 400
+                            ok_redirect = r.is_redirect and (not b.is_redirect or loc != b.headers.get("location", "")) and not re.search(r"(?i)login|signin|error", loc)
+                            ok_cookie = bool(r.headers.get("set-cookie")) and not b.headers.get("set-cookie") and r.status_code < 400
+                            if ok_status or ok_redirect or ok_cookie:
+                                nosql = isinstance(u, dict)
+                                out.append(Finding(title="Sign-in can be bypassed with an injection payload" + (" (NoSQL operators)" if nosql else " (SQL)"), category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                                   url=key, rule_id=f"probe:{'nosqli' if nosql else 'sqli-login'}:{urlparse(key).path}", confidence="high", verification=CONF, cwe=["CWE-943" if nosql else "CWE-89"],
+                                                   evidence=f"A wrong password gave HTTP {b.status_code}; a request with {why} gave HTTP {r.status_code}{' to ' + loc if loc else ''}. No real account name or password was used.",
+                                                   impact="Anyone can sign in as any user, including administrators, without a password.",
+                                                   remediation="Use parameterised queries and compare password hashes in code; reject non-string credentials (type-check JSON) and never pass request objects straight into a database query."))
+                                break
+            for fld in fields:
+                async def sj(v):
+                    return await aud.get(key, method="POST", client=client, json={f: (v if f == fld else "1") for f in fields})
+                b = await sj("1")
+                r = await sj("1'")
+                if r is not None and SQL_ERR.search(r.text[:300_000]) and not (b is not None and SQL_ERR.search(b.text[:300_000])):
+                    out.append(Finding(title=f"JSON field '{fld}' triggers a database error (possible SQL injection)", category="injection", severity="high", asset=aud.host, source="aegis-probe",
+                                       url=key, rule_id=f"probe:sqli:{urlparse(key).path}:{fld}", confidence="medium", verification=LIKELY, cwe=["CWE-89"],
+                                       evidence=f"A single quote in the JSON field '{fld}' ({label} session) made the page print a database error.", impact="An attacker may read or change the database.",
+                                       remediation="Use parameterised queries / prepared statements; hide database errors from users."))
+                t2 = "AEGIS" + secrets.token_hex(2)
+                for sep in (";", "|", "&&"):
+                    r = await sj(f"1{sep}echo {t2}$((6*7))")
+                    if r is not None and f"{t2}42" in r.text[:300_000]:
+                        out.append(Finding(title=f"JSON field '{fld}' runs operating-system commands (command injection)", category="injection", severity="critical", asset=aud.host, source="aegis-probe",
+                                           url=key, rule_id=f"probe:cmdi:{urlparse(key).path}:{fld}", confidence="high", verification=CONF, cwe=["CWE-78"],
+                                           evidence=f"Sending '{sep}echo <marker>$((6*7))' in the JSON field '{fld}' made the page print the marker followed by 42.",
+                                           impact="An attacker can run any command on the server.", remediation="Never pass request values to a shell; use library functions or an argument list and a strict allow-list."))
+                        break
+        except ScopeError:
+            continue
+        except Exception:
+            continue
     return out, n
 
 

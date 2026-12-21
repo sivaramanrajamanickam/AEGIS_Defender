@@ -112,6 +112,7 @@ class CrawlResult:
     pages: dict = field(default_factory=dict)       # url -> {status, depth, ctype, title, size, hash}
     forms: list = field(default_factory=list)       # {page, action, method, inputs}
     params: dict = field(default_factory=lambda: defaultdict(set))   # url(no query) -> {param names}
+    post_endpoints: set = field(default_factory=set)         # operator-supplied POST endpoints with no known fields (XML/JSON bodies)
     form_defaults: dict = field(default_factory=dict)                # url(no query) -> [(field, harmless default)] of a GET form, so probes send the whole form, button included
     param_urls: dict = field(default_factory=dict)  # normalised url with query -> page that linked it
     scripts: set = field(default_factory=set)
@@ -273,6 +274,35 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
                 res.form_defaults.setdefault(base, [(x["name"], x.get("value") or ("1" if x["type"] in ("text", "search", "number", "input", "") else x.get("value", ""))) for x in f["inputs"]
                                                     if x["name"] and x["type"] not in ("password", "file", "checkbox", "radio", "reset", "image")])
     return res
+
+
+def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
+    """Operator-supplied endpoints (from an API description, Postman collection, HAR file, or the developers): {"method": "GET", "path": "/search", "params": ["q"]}.
+    Pages that no link leads to cannot be found by crawling, so a tester feeds them in. They get exactly the same safe probes as crawled ones."""
+    n = 0
+    for sd in seeds or []:
+        try:
+            method = str(sd.get("method", "GET")).upper()
+            path = re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(sd["path"]))
+            url = base.rstrip("/") + (path if path.startswith("/") else "/" + path)
+            params = [p for p in (sd.get("params") or []) if p and not str(p).lower().startswith("x-")]
+        except Exception:
+            continue
+        if method == "GET":
+            if params:
+                res.params[url].update(params)
+                res.form_defaults[url] = [(p, "1") for p in params]
+            res.api_urls.add(url)
+        elif method == "POST":
+            if params:
+                res.forms.append({"method": "post", "action": url, "action_url": url, "page": base.rstrip("/") + "/", "id": "seed",
+                                  "inputs": [{"name": p, "type": "text", "value": "", "autocomplete": ""} for p in params]})
+            else:
+                res.post_endpoints.add(url)
+        else:
+            continue
+        n += 1
+    return n
 
 
 # --------------------------------------------------------------- per-page analysis ---

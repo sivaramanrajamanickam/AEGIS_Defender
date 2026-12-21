@@ -274,6 +274,8 @@ class WebAuditor:
             return
         res = await crawler.crawl(self, self.client, [self.base + "/"], "anonymous", o["max_pages"], o["max_depth"], o["max_seconds"])
         self.crawl_res = res
+        if self.crawl_opts.get("seeds"):
+            res.__dict__.setdefault("seed_count", crawler.apply_seeds(res, self.base, self.crawl_opts["seeds"]))
         js_note = await self._js_pass(res, "anonymous", None)
         self.findings += crawler.analyse(self, res)
         self.findings += await crawler.scan_scripts(self, self.client, res)
@@ -331,6 +333,8 @@ class WebAuditor:
                 continue
             self.findings += auth.cookie_findings(self, s)
             res = await crawler.crawl(self, s.client, [s.landing, self.base + "/"], f"logged in as {acct.label}", o["max_pages"], o["max_depth"], o["max_seconds"], extra_seed_sources=False)
+            if o.get("seeds"):
+                crawler.apply_seeds(res, self.base, o["seeds"])
             js_note = await self._js_pass(res, f"logged in as {acct.label}", s)
             self.findings += crawler.analyse(self, res, authenticated=True)
             self.findings += await crawler.scan_scripts(self, s.client, res)
@@ -395,6 +399,9 @@ class WebAuditor:
             fs2, nf = await probes.run_forms(self, cl, res, label)
             self.findings += fs2
             pf += nf
+            fs3, nf3 = await probes.run_posts(self, cl, res, label)
+            self.findings += fs3
+            pf += nf3
         self.details["param-probes"] = (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
 
     async def fresh_headers(self) -> tuple[dict, str]:
