@@ -25,6 +25,7 @@ MANIFEST = {
     "profile": {"identity": "alice", "read": "/api/me", "write": {"method": "PATCH", "url": "/api/me"}, "safe_field": "nickname", "privileged": {"role": "admin"}},
     "csrf": {"resource": "alice-doc", "identity": "alice"},
     "enumeration": {"url": "/api/login", "known_user": "alice"},
+    "registration": {"url": "/api/register", "json": {"username": "reg-{rand}", "password": "Reg-Demo-9!"}, "privileged": {"role": "admin"}},
     "ssrf": {"identity": "alice", "request": {"method": "POST", "url": "/api/fetch"}, "field": "url"},
 }
 

@@ -37,6 +37,10 @@ LAB_FLAWS = {
     "jwt:no-exp": "Tokens never expire",
     "auth:enumeration": "Login says 'no such user' vs 'wrong password'",
     "ssrf:callback": "POST /api/fetch makes the server request any URL",
+    "probe:sqli-login": "A quote in the login name prints a database error",
+    "access:mass-assignment:registration": "POST /api/register accepts the 'role' field (anyone can register as admin)",
+    "dirlist:/ftp": "/ftp/ is a browsable folder listing",
+    "cors:wildcard": "Access-Control-Allow-Origin: * on every answer",
     "xss:runtime": "/search reflects input unescaped; /dom writes the URL fragment into the page (DOM-XSS)",
 }
 
@@ -95,6 +99,8 @@ def make_handler(st: State):
             self.send_response(code)
             self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype == "application/json" else ""))
             self.send_header("Content-Length", str(len(b)))
+            if not secure:
+                self.send_header("Access-Control-Allow-Origin", "*")                                  # FLAW: any site may read answers
             if secure:
                 self.send_header("X-Content-Type-Options", "nosniff"); self.send_header("X-Frame-Options", "DENY")
                 self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'"); self.send_header("Referrer-Policy", "no-referrer")
@@ -173,6 +179,14 @@ def make_handler(st: State):
             if p == "/openapi.json": return self._send(200, OPENAPI)
             if p == "/api/open/news": return self._send(200, {"news": ["Sports day on Friday (sample)", "Library closed Monday (sample)"]})
             if p == "/api/login" and m == "POST": return self._login()
+            if p == "/api/register" and m == "POST":
+                j = self._json(); nid = max(st.users) + 1
+                role = j.get("role", "user") if not secure else "user"                               # FLAW (vulnerable): the role field is accepted
+                st.users[nid] = {"id": nid, "username": str(j.get("username", f"user{nid}")), "password": str(j.get("password", "x")), "role": role, "nickname": ""}
+                return self._send(201, {"data": {"id": nid, "username": st.users[nid]["username"], "role": role}})
+            if p in ("/ftp", "/ftp/") and m == "GET":
+                if secure: return self._send(404, {"error": "not found"})
+                return self._send(200, "<html><head><title>listing directory /ftp</title></head><body><ul><li>acquisitions.md</li><li>sample-notes.txt</li></ul></body></html>", "text/html")  # FLAW: folder listing
             if p == "/api/me":
                 usr = self._need(write=m != "GET")
                 if not usr: return
@@ -230,6 +244,8 @@ def make_handler(st: State):
 
         def _login(self):
             j = self._json(); u = st.by_name(str(j.get("username", "")))
+            if "'" in str(j.get("username", "")) and not secure:                                    # FLAW: SQL error text reaches the visitor
+                return self._send(500, {"error": "SQLITE_ERROR: unrecognized token: \"'\""})
             if not u:
                 return self._send(401, {"error": "invalid credentials" if secure else "no such user"})          # FLAW: account enumeration
             if not hmac.compare_digest(u["password"], str(j.get("password", ""))):

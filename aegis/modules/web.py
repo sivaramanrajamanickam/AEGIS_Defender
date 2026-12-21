@@ -290,8 +290,15 @@ class WebAuditor:
             return f" | JavaScript crawl NOT performed: {why}"
         cookies = {c.name: c.value for c in session.client.cookies.jar} if session and session.client else None
         hdr = {k: v for k, v in session.client.headers.items() if k.lower() == "authorization"} if session and session.client else None
+        storage = dict(session.storage) if session and session.storage else {}
+        tok = (session.token or getattr(session.account, "bearer", "")) if session else ""
+        if tok:                                                  # single-page apps keep the login token in browser storage: give the browser the same session
+            keys = ("token", "access_token", "accessToken", "jwt", "authToken", "auth_token", "id_token")
+            for kind in ("local", "session"):
+                storage[kind] = {**{k: tok for k in keys}, **storage.get(kind, {})}
+            cookies = {**(cookies or {}), "token": tok}
         try:
-            st = await jscrawl.render_crawl(self, res, cookies, hdr, label, self.crawl_opts.get("js_pages", 40), storage=(session.storage if session else None))
+            st = await jscrawl.render_crawl(self, res, cookies, hdr, label, self.crawl_opts.get("js_pages", 40), storage=storage or None)
         except Exception as e:
             return f" | JavaScript crawl NOT performed: {type(e).__name__}: {str(e)[:160]}"
         return (f" | browser pass: {st['rendered']} pages rendered, {st['new_pages']} extra pages found, {len(st['api_calls'])} background API calls seen; "
@@ -777,6 +784,11 @@ class WebAuditor:
         elif acao == "*" and acac:
             self.add(title="CORS wildcard with credentials header", category="cors", severity="medium", url=self.base + "/",
                      evidence="ACAO: * with ACAC: true", confidence="high", verification=CONF, rule_id="cors:wildcard-creds")
+        elif acao == "*":
+            self.add(title="CORS allows any website to read responses (Access-Control-Allow-Origin: *)", category="cors", severity="low", url=self.base + "/",
+                     evidence=f"Origin: {evil} -> ACAO: *", confidence="high", verification=CONF, cwe=["CWE-942"], rule_id="cors:wildcard",
+                     impact="Any website can read this site's responses from a visitor's browser. Harmless for fully public data; harmful if any endpoint returns data that depends on who is asking (use of cookies is blocked by browsers, but tokens kept in scripts are not).",
+                     remediation="Allow only the origins that need it (an explicit list) on API routes, and never '*' on routes that return non-public data.")
         r2 = await self.get(self.base + "/", headers={"Origin": "null"})
         if r2 and r2.headers.get("access-control-allow-origin") == "null":
             self.add(title="CORS allows the 'null' origin", category="cors", severity="medium", url=self.base + "/",
@@ -864,7 +876,7 @@ class WebAuditor:
     async def check_dirlist(self):
         for p in ("/uploads/", "/images/", "/assets/", "/static/", "/backup/", "/backups/", "/files/", "/ftp/", "/download/", "/downloads/", "/public/", "/logs/", "/wp-content/uploads/"):
             r = await self.get(self.base + p)
-            if r and r.status_code == 200 and re.search(r"<title>Index of /|Directory listing for /|<h1>Index of", r.text[:2000], re.I):
+            if r and r.status_code == 200 and re.search(r"<title>Index of /|Directory listing for /|<h1>Index of|<title>listing directory /", r.text[:2000], re.I):
                 self.add(title="Directory listing enabled", category="exposed-files", severity="medium", url=self.base + p,
                          evidence="Response contains an 'Index of' listing", confidence="high", verification=CONF, cwe=["CWE-548"],
                          rule_id=f"dirlist:{p}", remediation="Disable autoindex (Options -Indexes / autoindex off).",

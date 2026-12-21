@@ -56,6 +56,8 @@ async def check_login(a):
         if re.search(r"""type=["']?password""", inner, re.I):
             form = (attrs, inner)
             break
+    if not form and a.auth_cfg and a.auth_cfg.login_mode == "json" and a.auth_cfg.login_url:
+        return await _check_json_login(a)
     if not form:
         a.assets.append({"type": "ratelimit_login", "value": "no login form on home page"})
         return
@@ -88,6 +90,32 @@ async def check_login(a):
     if len(codes) >= LOGIN_TRIES and not locked and not captcha:
         a.add(title="Login form shows no lockout or throttling after repeated failed attempts", category="rate-limiting", severity="medium", url=action,
               evidence=f"{len(codes)} failed logins with a random non-existent user: statuses {sorted(set(codes))}; no 429/lockout message/CAPTCHA seen",
+              confidence="medium", verification=V.LIKELY.value, cwe=["CWE-307"], rule_id="ratelimit:login",
+              impact="Attackers can guess passwords or reuse leaked credentials (credential stuffing) at high speed.",
+              remediation="Limit attempts per account and per IP, add progressive delays or CAPTCHA, enable MFA, and alert on repeated failures.")
+
+
+async def _check_json_login(a):
+    """Same test for an API login (JSON): repeated failed logins with a random non-existent user."""
+    cfg = a.auth_cfg
+    url = cfg.login_url
+    codes, locked = [], False
+    for _ in range(LOGIN_TRIES):
+        body = {cfg.json_user_key: f"aegis-{secrets.token_hex(4)}@example.invalid", cfg.json_pass_key: secrets.token_urlsafe(12)}
+        a.g.check_url(url)
+        await a.g.throttle()
+        try:
+            r = await a.client.post(url, json=body, follow_redirects=False)
+        except Exception:
+            break
+        codes.append(r.status_code)
+        if r.status_code in (429, 423) or re.search(r"(?i)too many|locked|try again later|temporarily", r.text[:5000]):
+            locked = True
+            break
+    a.assets.append({"type": "ratelimit_login", "value": url, "attempts": len(codes), "locked_or_limited": locked, "mode": "json"})
+    if len(codes) >= LOGIN_TRIES and not locked:
+        a.add(title="Login API shows no lockout or throttling after repeated failed attempts", category="rate-limiting", severity="medium", url=url,
+              evidence=f"{len(codes)} failed logins with a random non-existent user: statuses {sorted(set(codes))}; no 429/lockout message seen",
               confidence="medium", verification=V.LIKELY.value, cwe=["CWE-307"], rule_id="ratelimit:login",
               impact="Attackers can guess passwords or reuse leaked credentials (credential stuffing) at high speed.",
               remediation="Limit attempts per account and per IP, add progressive delays or CAPTCHA, enable MFA, and alert on repeated failures.")

@@ -18,7 +18,7 @@ from ..scope import ScopeError
 
 CONF, LIKELY = V.CONFIRMED.value, V.LIKELY.value
 REDIRECT_PARAM = re.compile(r"(?i)^(url|next|redirect|redirect_uri|redirect_url|return|returnurl|return_to|goto|dest|destination|continue|target|to|redir|callback|forward|link)$")
-SQL_ERR = re.compile(r"(?i)(You have an error in your SQL syntax|SQLSTATE\[|ORA-\d{5}|Unclosed quotation mark|PG::\w+Error|pg_query\(\)|sqlite3?\.OperationalError|SQLite3::|"
+SQL_ERR = re.compile(r"(?i)(You have an error in your SQL syntax|SQLSTATE\[|ORA-\d{5}|Unclosed quotation mark|PG::\w+Error|pg_query\(\)|sqlite3?\.OperationalError|SQLite3::|SQLITE_ERROR|SequelizeDatabaseError|SQLITE_\w+:|"
                      r"syntax error at or near|mysqli?_(query|fetch)|Microsoft OLE DB|ODBC SQL Server Driver|Incorrect syntax near|quoted string not properly terminated)")
 EXTERNAL = "https://aegis-redirect-test.invalid/x"       # .invalid can never resolve, so nothing external is ever contacted
 
@@ -89,12 +89,23 @@ async def run(aud, client, res, label="anonymous", cap=40) -> list[Finding]:
                 client.follow_redirects = False
                 aud.g.check_url(_with(url, name, EXTERNAL).split("?")[0])
                 await aud.g.throttle()
-                rr = await client.get(_with(url, name, EXTERNAL), follow_redirects=False)
-                loc = rr.headers.get("location", "")
-                if rr.is_redirect and urlparse(loc).hostname == "aegis-redirect-test.invalid":
+                orig = dict(parse_qsl(urlparse(url).query)).get(name, "")
+                tries = [(EXTERNAL, "")]
+                if orig.startswith(("http://", "https://")):          # the app allow-lists some address: test the classic substring bypasses with that very address
+                    tries += [(f"https://aegis-redirect-test.invalid/?{orig}", " (bypasses the allow-list: the check only looks for an approved address anywhere in the text)"),
+                              (f"https://aegis-redirect-test.invalid/#{orig}", " (bypasses the allow-list via the fragment)")]
+                rr, loc, how = None, "", ""
+                for val, how in tries:
+                    aud.g.check_url(_with(url, name, val).split("?")[0])
+                    await aud.g.throttle()
+                    rr = await client.get(_with(url, name, val), follow_redirects=False)
+                    loc = rr.headers.get("location", "")
+                    if rr.is_redirect and urlparse(loc).hostname == "aegis-redirect-test.invalid":
+                        break
+                if rr is not None and rr.is_redirect and urlparse(loc).hostname == "aegis-redirect-test.invalid":
                     out.append(Finding(title=f"Open redirect via parameter '{name}'", category="injection", severity="medium", asset=aud.host, source="aegis-probe",
                                        url=url.split("?")[0], rule_id=f"probe:redirect:{urlparse(url).path}:{name}", confidence="high", verification=CONF, cwe=["CWE-601"],
-                                       evidence=f"{rr.status_code} Location: {loc}", impact="Attackers can send victims a trusted-looking link that lands on a phishing site.",
+                                       evidence=f"{rr.status_code} Location: {loc}{how}", impact="Attackers can send victims a trusted-looking link that lands on a phishing site.",
                                        remediation="Only redirect to relative paths or to an allow-list of known hosts."))
         except ScopeError:
             continue

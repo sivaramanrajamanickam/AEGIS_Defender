@@ -94,6 +94,16 @@
     "url": "/api/login",
     "known_user": "alice"
   },
+  "registration": {
+    "url": "/api/register",
+    "json": {
+      "username": "reg-{rand}",
+      "password": "Reg-Demo-9!"
+    },
+    "privileged": {
+      "role": "admin"
+    }
+  },
   "ssrf": {
     "identity": "alice",
     "request": {

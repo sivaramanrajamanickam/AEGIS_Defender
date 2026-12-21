@@ -31,11 +31,15 @@ def juice(base):
         a = c.post("/rest/user/login", json={"email": email, "password": pw}).json()["authentication"]
         accts[n], bids[n] = Account(n, email, "", bearer=a["token"]), a["bid"]
     man = {"disposable": True, "identities": ["alice", "bob"],
-           "resources": [{"name": f"{n}-basket", "owner": n, "read": f"/rest/basket/{bids[n]}"} for n in ("alice", "bob")]}
-    expect = [("ftp directory exposed", r"/ftp"), ("metrics endpoint exposed", r"/metrics"), ("API docs public", r"api-docs|swagger|openapi"),
-              ("basket BOLA (other user's basket)", r"access:bola-confirmed"), ("CORS allows any origin", r"cors"), ("security headers missing", r"^hdr:"),
-              ("token weaknesses", r"^jwt:"), ("DOM/reflected XSS proven in browser", r"^xss:runtime"), ("SQL injection signs", r"probe:sqli"), ("open redirect", r"probe:redirect")]
-    return AuthConfig(list(accts.values()), "", "form", manifest=man), expect
+           "resources": [{"name": f"{n}-basket", "owner": n, "read": f"/rest/basket/{bids[n]}"} for n in ("alice", "bob")],
+           "enumeration": {"url": "/rest/user/login", "known_user": list(accts.values())[0].username, "user_key": "email", "pass_key": "password"},
+           "registration": {"url": "/api/Users", "json": {"email": "reg-{rand}@bench.test", "password": "Bench#12345", "passwordRepeat": "Bench#12345"}, "privileged": {"role": "admin"}}}
+    expect = [("ftp folder listing is browsable", r"dirlist:/ftp"), ("metrics endpoint exposed", r"api:metrics"), ("API docs public", r"exposed:/api-docs"),
+              ("basket BOLA (other user's basket)", r"access:bola-confirmed"), ("CORS allows any origin", r"cors:"), ("security headers missing", r"^hdr:"),
+              ("token weaknesses", r"^jwt:"), ("DOM XSS proven in browser", r"^xss:runtime"), ("SQL injection (search)", r"probe:sqli:"), ("open redirect (allow-list bypass)", r"probe:redirect"),
+              ("admin configuration readable without login", r"access:api-anon:/rest/admin|api:sensitive:/rest/admin"), ("SQL injection on login", r"probe:sqli-login"),
+              ("admin registration (mass assignment)", r"access:mass-assignment:registration"), ("sensitive data returned without login", r"api:sensitive")]
+    return AuthConfig(list(accts.values()), "", "form", manifest=man, write_approved=True), expect
 
 
 def crapi(base):
@@ -55,10 +59,15 @@ def crapi(base):
             order[n] = None
     res = [{"name": f"{n}-order", "owner": n, "read": f"/workshop/api/shop/orders/{i}"} for n, i in order.items() if i]
     man = {"disposable": True, "identities": ["alice", "bob"], "resources": res}
-    cfg = AuthConfig(accts, base + "/identity/api/auth/login", "json", manifest=man if res else None)
+    if order.get("alice"):
+        man["profile"] = {"identity": "alice", "read": f"/workshop/api/shop/orders/{order['alice']}", "write": {"method": "PUT", "url": f"/workshop/api/shop/orders/{order['alice']}"},
+                          "unwrap": "order", "base_json": {"product_id": 1}, "safe_field": "quantity", "safe_value": 1, "privileged": {"status": "returned"}}
+    cfg = AuthConfig(accts, base + "/identity/api/auth/login", "json", manifest=man if res else None, write_approved=True)
     cfg.json_user_key = "email"
-    expect = [("order BOLA (other user's order)", r"access:bola-confirmed"), ("token weaknesses", r"^jwt:"), ("API reachable without login", r"api:unauth|access:api-anon"),
-              ("API docs public", r"openapi|swagger"), ("security headers missing", r"^hdr:"), ("CORS", r"cors"), ("XSS proven in browser", r"^xss:runtime")]
+    expect = [("order BOLA (other user's order)", r"access:bola-confirmed:\w+-order:(alice|bob)$"), ("orders readable WITHOUT login", r"access:bola-confirmed:.*:anonymous"),
+              ("excessive data exposure (other people's e-mail/phone in orders)", r"excessive data exposure"), (".env with database credentials exposed", r"exposed:/\.env"),
+              ("token carries role claim", r"^jwt:"), ("security headers missing", r"^hdr:"), ("no lockout on login", r"ratelimit:login"),
+              ("order status can be set by the user (mass assignment)", r"access:mass-assignment:status")]
     return cfg, expect
 
 
@@ -77,10 +86,21 @@ def main(kind, base):
     print("\nKNOWN WEAKNESSES OF THIS TARGET vs WHAT AEGIS REPORTED:")
     hits = 0
     for name, rx in expect:
-        ok = any(re.search(rx, f.rule_id + " " + f.title + " " + f.url, re.I) for f in wa.findings)
+        ok = any(re.search(rx, f.rule_id + " " + f.title + " " + f.url + " " + (f.evidence or ""), re.I) for f in wa.findings)
         hits += ok
         print(f"  {'FOUND ' if ok else 'missed'}  {name}")
-    print(f"\n  {hits}/{len(expect)} of the listed known weaknesses were reported (this list is NOT all of the target's flaws)")
+    print(f"\n  SCORE: {hits}/{len(expect)} of the listed known weaknesses were reported (this list is NOT all of the target's flaws)")
+    from aegis.remediation import guide_for
+    print("\nHOW TO FIX (first steps, per reported item):")
+    shown = set()
+    for name, rx in expect:
+        for f in wa.findings:
+            if re.search(rx, f.rule_id + " " + f.title + " " + f.url + " " + (f.evidence or ""), re.I):
+                g = guide_for(f.__dict__)
+                if g["what"] not in shown:
+                    shown.add(g["what"])
+                    print(f"  * {name}: {g['steps'][0][:170]}" + (f" | {g['steps'][1][:110]}" if len(g['steps']) > 1 else ""))
+                break
     for a in wa.assets:
         if a["type"] == "access_matrix":
             print("\nACCESS MATRIX:", json.dumps(a["matrix"]))

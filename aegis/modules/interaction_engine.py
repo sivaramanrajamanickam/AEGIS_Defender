@@ -126,10 +126,12 @@ class Engine:
                     continue
                 if ok and not exp:
                     anon = who == im.ANON
+                    kinds = self._sensitive_kinds(r.text)
                     self.add(f"access:bola-confirmed:{res.name}:{who}", f"{'Anonymous visitor' if anon else 'Account ' + repr(who)} can read '{res.name}' owned by '{res.owner}'",
                              "high", who, self._url(res.read["url"]),
                              f"Ground truth: '{res.name}' is a seeded test record owned by '{res.owner}'; '{who}' is not allowed to read it. "
-                             f"The server answered {r.status_code} ({len(r.content)} bytes) to '{who}'. Content not stored.",
+                             f"The server answered {r.status_code} ({len(r.content)} bytes) to '{who}'. Content not stored."
+                             + (f" The answer contains: {', '.join(kinds)} (excessive data exposure on top of the access flaw)." if kinds else ""),
                              "Anyone with this access can read other people's records by calling the address or API directly.",
                              "Check on the server, for every request, that the signed-in user owns or may see THAT record (and require login at all). Do not rely on hidden ids or on the interface hiding links.",
                              ["CWE-639", "CWE-862" if anon else "CWE-285"])
@@ -145,6 +147,17 @@ class Engine:
             return False
         far = await self.call(who, {**res.read, "url": access._with_id(self._url(res.read["url"]), sl[0], access.FAR_ID)}, read=True)
         return self.allowed(far) and auth._similar(r.text, far.text)
+
+    @staticmethod
+    def _sensitive_kinds(text: str) -> list[str]:
+        k = []
+        if re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text):
+            k.append("e-mail addresses")
+        if re.search(r"(?<!\d)(?:\+?\d[\d\s-]{8,13}\d)(?!\d)", text):
+            k.append("phone-number-like values")
+        if re.search(r'(?i)"(password|passwd|hash|secret|token|api_?key|card|iban|ssn)\w*"\s*:', text):
+            k.append("password/token/secret-like fields")
+        return k
 
     async def _write_body(self, res, value):
         body = json.loads(json.dumps(res.write.get("json", {})))
@@ -214,11 +227,16 @@ class Engine:
             orig = before.json()
         except Exception:
             self.notes.append("mass assignment: profile not readable as JSON, skipped"); return
-        body = {safe: MARK + secrets.token_hex(3), **priv}
+        unwrap = pf.get("unwrap")
+        if unwrap and isinstance(orig, dict):
+            orig = orig.get(unwrap) or {}
+        body = {**pf.get("base_json", {}), safe: pf.get("safe_value", MARK + secrets.token_hex(3)), **priv}
         await self.call(who, {**wr, "json": body})
         after = await self.call(who, rd)
         try:
             now = after.json()
+            if unwrap and isinstance(now, dict):
+                now = now.get(unwrap) or {}
         except Exception:
             now = {}
         hit = [k for k, v in priv.items() if now.get(k) == v and orig.get(k) != v]
@@ -226,7 +244,7 @@ class Engine:
             self.add(f"access:mass-assignment:{k}", f"Profile update accepts the protected field '{k}' (mass assignment)", "critical" if k.lower() in ("role", "is_admin", "admin", "permissions") else "high", who, self._url(wr["url"]),
                      f"As '{who}', a {wr['method']} containing '{k}'={json.dumps(priv[k])} changed the stored value (was {json.dumps(orig.get(k))}). Marker field '{safe}' used for the harmless part.",
                      "A user can give themselves higher rights or change fields only staff should control.", "Accept only an allow-list of fields on update; ignore or reject everything else (never bind the request body straight onto the record).", ["CWE-915"])
-        restore = {safe: orig.get(safe), **{k: orig.get(k) for k in priv}}
+        restore = {**pf.get("base_json", {}), safe: orig.get(safe), **{k: orig.get(k) for k in priv}}
         back = await self.call(who, {**wr, "json": restore})
         if hit and not self.allowed(back):
             self.restore_failed.append("profile of " + who)
@@ -280,6 +298,43 @@ class Engine:
                      f"Same wrong password: an existing user got HTTP {a.status_code} ({len(a.content)} bytes), a random non-existent user got HTTP {b.status_code} ({len(b.content)} bytes) with different wording. Only two failed logins were sent.",
                      "Attackers can build a list of valid usernames, then target them with password guessing or phishing.", "Return the same status, message and timing for unknown user and wrong password.", ["CWE-204"], ver=V.CONFIRMED.value)
 
+    async def login_sqli(self):
+        e = self.man.get("enumeration")
+        if not (e and self.write_ok):
+            return
+        from .probes import SQL_ERR
+        uk, pk = e.get("user_key", "username"), e.get("pass_key", "password")
+        base = await self.call(im.ANON, {"method": "POST", "url": e["url"], "json": {uk: "aegis-nobody-" + secrets.token_hex(3), pk: "Wrong-" + secrets.token_hex(4)}})
+        r = await self.call(im.ANON, {"method": "POST", "url": e["url"], "json": {uk: "aegis'" + secrets.token_hex(2), pk: "Wrong-" + secrets.token_hex(4)}})
+        if r is not None and base is not None:
+            m = SQL_ERR.search(r.text[:300_000])
+            if m and not SQL_ERR.search(base.text[:300_000]):
+                self.add(f"probe:sqli-login:{urlparse(self._url(e['url'])).path}", f"The login '{uk}' field triggers a database error (possible SQL injection on login)", "critical", im.ANON, self._url(e["url"]),
+                         f"A single quote inside the '{uk}' value made the login answer print a database error ({m.group(0)[:60]}); a normal wrong login did not. AEGIS did NOT try to bypass the login.",
+                         "An attacker may log in as anyone (including the administrator) or read the database.",
+                         "Use parameterised queries / prepared statements for the login lookup; never build SQL by joining strings; hide database errors from users.", ["CWE-89"], ver=V.LIKELY.value, conf="medium")
+
+    async def registration(self):
+        rg = self.man.get("registration")
+        if not (rg and self.write_ok):
+            return
+        body = {k: (v.replace("{rand}", secrets.token_hex(4)) if isinstance(v, str) else v) for k, v in rg.get("json", {}).items()}
+        priv = rg.get("privileged", {})
+        r = await self.call(im.ANON, {"method": "POST", "url": rg["url"], "json": {**body, **priv}})
+        try:
+            j = r.json()
+        except Exception:
+            return
+        flat = {}
+        for d in (j, j.get("data") if isinstance(j, dict) else None, j.get("user") if isinstance(j, dict) else None):
+            if isinstance(d, dict):
+                flat.update(d)
+        got = [k for k, v in priv.items() if flat.get(k) == v]
+        for k in got:
+            self.add(f"access:mass-assignment:registration:{k}", f"Sign-up accepts the protected field '{k}' (mass assignment): anyone can create an account with '{k}' = {json.dumps(priv[k])}", "critical", im.ANON, self._url(rg["url"]),
+                     f"A sign-up request that also contained '{k}'={json.dumps(priv[k])} was accepted and the answer shows the account was created with that value (throw-away account, HTTP {r.status_code}).",
+                     "Anyone can register as an administrator or with other protected attributes.", "Accept only an allow-list of fields at sign-up and set role/permission fields only on the server.", ["CWE-915"])
+
     async def ssrf(self):
         s = self.man.get("ssrf")
         if not (s and self.write_ok):
@@ -319,6 +374,8 @@ class Engine:
             await self.csrf()
             await self.mass_assignment()
             await self.enumeration()
+            await self.login_sqli()
+            await self.registration()
             await self.ssrf()
             await self.delete_matrix()
         finally:

@@ -58,6 +58,6 @@ def parse(manifest: dict, known_labels: list[str]) -> Matrix:
         if r.get("owner") not in ids:
             raise ValueError(f"resource {r.get('name')!r}: owner must be one of the identities")
         res.append(Resource(str(r.get("name") or r.get("owner")), r["owner"], _req(r.get("read")), _req(r.get("write")), _req(r.get("delete")), bool(r.get("public"))))
-    if not res and not manifest.get("profile") and not manifest.get("ssrf") and not manifest.get("enumeration"):
+    if not res and not manifest.get("profile") and not manifest.get("ssrf") and not manifest.get("enumeration") and not manifest.get("registration"):
         raise ValueError("manifest lists nothing to test (resources / profile / ssrf / enumeration)")
     return Matrix(ids, res, set(manifest.get("privileged", [])))

@@ -8,6 +8,7 @@ Every browser request is checked against the scope guard; writes are blocked."""
 from __future__ import annotations
 
 import asyncio
+import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from ..models import Finding, Verification as V
@@ -15,6 +16,24 @@ from . import crawler, jscrawl
 
 PAYLOAD = '"><img src=x onerror="window.__aegis_xss=1">'
 PAYLOAD2 = '<img src=x onerror="window.__aegis_xss=1">'
+
+
+ROUTE_RX = re.compile(r"""href=["']?(?:[^"'#\s>]*)#/([\w\-/]{1,40})""")
+COMMON_ROUTES = ("search", "login", "register", "contact", "about", "feedback", "profile", "basket", "forgot-password")
+HASH_PARAMS = ("q", "query", "search", "name")
+
+
+def hash_routes(res) -> list[str]:
+    """Single-page apps with #/route addresses: routes seen in links, plus common ones (only if the app uses #/ routing at all)."""
+    found = []
+    for t in res.texts.values():
+        for m in ROUTE_RX.findall(t):
+            r = m.strip("/")
+            if r and r not in found:
+                found.append(r)
+    if not found:
+        return []
+    return (found + [r for r in COMMON_ROUTES if r not in found])[:14]
 
 
 def _variants(url: str) -> list[tuple[str, str, str]]:
@@ -38,6 +57,10 @@ async def run(aud, res, cookies: dict | None = None, cap: int = 20) -> tuple[lis
         if u not in seen and not crawler.UNSAFE_URL.search(u):
             seen.add(u); urls.append(u)
     urls = urls[:cap]
+    hv = []                                                                 # (kind, param, url) for hash-routed apps
+    for r in hash_routes(res):
+        for prm in (HASH_PARAMS[:2] if r != "search" else HASH_PARAMS):
+            hv.append(("hashroute", prm, f"{aud.base}/#/{r}?{prm}={PAYLOAD2}"))
     host = urlparse(aud.base).hostname
     found: dict = {}
     from playwright.async_api import async_playwright
@@ -58,19 +81,27 @@ async def run(aud, res, cookies: dict | None = None, cap: int = 20) -> tuple[lis
             return await route.continue_()
         await ctx.route("**/*", gate)
         page = await ctx.new_page()
-        for u in urls:
-            for kind, param, v in _variants(u):
+        todo = [(u, v) for u in urls for v in _variants(u)] + [(aud.base + "/", v) for v in hv]
+        for u, (kind, param, v) in todo:
+            if True:
                 try:
                     aud.g.check_url(v, "browser")
                     await aud.g.throttle()
+                    try:
+                        await page.evaluate("window.__aegis_xss=0")
+                    except Exception:
+                        pass
                     await page.goto(v, wait_until="load", timeout=12000)
-                    await asyncio.sleep(0.25)
+                    await asyncio.sleep(0.9 if kind == "hashroute" else 0.25)
+                    if kind == "hashroute":                                  # a hash change alone does not reload the page: reload so the app re-reads it
+                        await page.reload(wait_until="load", timeout=12000)
+                        await asyncio.sleep(0.9)
                     ran = await page.evaluate("window.__aegis_xss===1")
                 except Exception:
                     continue
                 if not ran:
                     continue
-                key = (urlparse(u).path, kind, param)
+                key = (urlparse(u).path, kind, param) if kind != "hashroute" else ("#/" + v.split("#/")[1].split("?")[0], kind, param)
                 if key in found:
                     continue
                 reflected = False
@@ -81,13 +112,13 @@ async def run(aud, res, cookies: dict | None = None, cap: int = 20) -> tuple[lis
         await browser.close()
     out = []
     for (path, kind, param), (u, k, prm, reflected) in found.items():
-        dom = k == "fragment" or not reflected
+        dom = k in ("fragment", "hashroute") or not reflected
         out.append(Finding(
-            title=f"{'DOM-based' if dom else 'Reflected'} cross-site scripting runs in a browser on {path} ({'URL fragment' if k == 'fragment' else 'parameter ' + prm})",
+            title=f"{'DOM-based' if dom else 'Reflected'} cross-site scripting runs in a browser on {path} ({'URL fragment' if k == 'fragment' else 'route parameter ' + prm if k == 'hashroute' else 'parameter ' + prm})",
             category="injection", severity="high", asset=aud.host, source="aegis-domxss", url=u, rule_id=f"xss:runtime:{'dom' if dom else 'reflected'}:{path}:{prm or 'fragment'}",
             confidence="high", verification=V.CONFIRMED.value, cwe=["CWE-79"],
-            evidence="A harmless marker payload placed in " + ("the URL fragment" if k == "fragment" else f"parameter '{prm}'") + " was executed as script by the page in AEGIS's own browser (a flag was set); " +
-                     ("the server never sees a URL fragment, so the flaw is in the page's own JavaScript." if k == "fragment" else "the raw server response " + ("contains the payload unescaped." if reflected else "does not contain it, so the page's JavaScript put it into the page.")),
+            evidence="A harmless marker payload placed in " + ("the URL fragment" if k == "fragment" else f"the '{prm}' parameter of the in-page route {path}" if k == "hashroute" else f"parameter '{prm}'") + " was executed as script by the page in AEGIS's own browser (a flag was set); " +
+                     ("the server never sees a URL fragment, so the flaw is in the page's own JavaScript." if k in ("fragment", "hashroute") else "the raw server response " + ("contains the payload unescaped." if reflected else "does not contain it, so the page's JavaScript put it into the page.")),
             impact="An attacker can craft a link that runs their script in a victim's logged-in browser: steal the session, act as the user, read their records.",
             remediation="Never write untrusted text with innerHTML/document.write/eval; use textContent or a framework's escaping. Escape on output on the server. Add a Content-Security-Policy without 'unsafe-inline'."))
     return out, f"{len(urls)} pages x fragment/parameter variants loaded in a browser; {len(out)} ran the marker script"
