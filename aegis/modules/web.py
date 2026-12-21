@@ -402,6 +402,13 @@ class WebAuditor:
             self.findings += fs2
             pf += nf
             self.findings += await probes.header_probes(self, cl, res, label)
+            if label == "anonymous":
+                from . import seedchecks
+                for fn in (seedchecks.anon_openapi, seedchecks.cors_paths, seedchecks.page_headers, seedchecks.sensitive_responses, seedchecks.post_throttle):
+                    try:
+                        self.findings += await (fn(self, cl, res) if fn is not seedchecks.post_throttle else fn(self, cl, res, label))
+                    except Exception as e:  # noqa: BLE001 - never silent: recorded in the check detail
+                        self.details["param-probes"] = self.details.get("param-probes", "") + f" | {fn.__name__} failed: {type(e).__name__}"
             fs3, nf3 = await probes.run_posts(self, cl, res, label)
             self.findings += fs3
             pf += nf3

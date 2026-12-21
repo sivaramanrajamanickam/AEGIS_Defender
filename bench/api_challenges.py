@@ -25,15 +25,15 @@ CH = {
     "injection-xxe": ([P("/contact")], r"probe:xxe"),
     "injection-crlf-response-splitting": ([G("/locale", "lang")], r"probe:crlf"),
     "ssrf-oast": ([G("/import", "url"), P("/import", "url")], r"ssrf:probe"),
-    "cors-weak-origin-validation": ([G(f"/cors/{x}") for x in ("wildcard", "reflection", "null-origin", "suffix-match", "prefix-match", "wildcard-credentials")], r"cors:"),
-    "http-trace-track-enabled": ([], r"trace"),
-    "rate-limit-missing": ([P("/login", "username", "password")], r"ratelimit"),
+    "cors-weak-origin-validation": ([G(f"/cors/{x}") for x in ("wildcard", "reflection", "null-origin", "suffix-match", "prefix-match", "wildcard-credentials")], r"cors:(reflect|null|suffix|prefix|wildcard)"),
+    "http-trace-track-enabled": ([], r"methods:trace"),
+    "rate-limit-missing": ([P("/login", "username", "password"), P("/reset-password", "email"), P("/verify-otp", "code")], r"ratelimit:login"),
     "graphql-misconfigurations": ([], r"graphql:"),
-    "http-weak-security-headers": ([G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")], r"^hdr:|csp|hsts"),
+    "http-weak-security-headers": ([G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")], r"hdr:(csp-unsafe-inline|referrer-policy-unsafe|hsts-short|permissions-policy-missing)"),
     "verbose-errors-version-disclosure": ([G("/users"), G("/users/abc")], r"generator|stack|verbose|version|trace"),
     "response-sensitive-data-exposure": ([G("/users/1"), G("/config")], r"api:sensitive|sensitive"),
-    "exposed-files-base-path": ([G("/api/v1/items")], r"exposed:|dirlist"),
-    "auth-unauthenticated-endpoint": ([G("/account")], r"api-anon|anon"),
+    "exposed-files-base-path": ([G("/api/v1/items")], r"exposed:.*(\.env|\.bak|actuator|heapdump)|dirlist"),
+    "auth-unauthenticated-endpoint": ([G("/account")], r"access:api-anon"),
 }
 
 
