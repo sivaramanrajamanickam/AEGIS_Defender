@@ -1,5 +1,5 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-20
+Generated 2026-12-21
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
@@ -74,7 +74,3 @@ Generated 2026-12-20
 | 2026-11-24 | CVE-2026-132165 | Drupal Core | Drupal Core Remote Code Execution Vulnerability |
 | 2026-11-23 | CVE-2026-133968 | Project MONAI MONAI Label | Project MONAI MONAI Label Path Traversal Vulnerability |
 | 2026-11-23 | CVE-2026-134624 | N-able MailAssure | N-able MailAssure (SpamExperts) Server-Side Request Forgery (SSRF) Vulnerability |
-| 2026-11-20 | CVE-2026-129448 | Apache Roller | Apache Roller Deserialization of Untrusted Data Vulnerability |
-| 2026-11-20 | CVE-2026-123890 | Broadcom VMware vCenter | VMWare vCenter Authentication Bypass Using an Alternate Path or Channel Vulnerability |
-| 2026-11-20 | CVE-2025-42884 | SAP NetWeaver | SAP NetWeaver Improper Neutralization of Special Elements in Data Query Logic Vulnerability |
-| 2026-11-20 | CVE-2026-76466 | Cisco Expressway Series | Cisco Expressway Series Use of Hard-coded Credentials Vulnerability |
