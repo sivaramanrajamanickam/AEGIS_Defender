@@ -18,6 +18,9 @@ jobs:
         run: |
           docker run -d --name juice -p 127.0.0.1:3000:3000 bkimminich/juice-shop
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/rest/admin/application-version && break; sleep 3; done
+      - name: Raw evidence - login with a quote in the e-mail (own container, throw-away)
+        run: |
+          curl -s -D - -X POST http://127.0.0.1:3000/rest/user/login -H 'Content-Type: application/json' -d '{"email":"aegis'"'"'x1","password":"Wrong-1"}' | head -c 700; echo
       - name: AEGIS vs Juice Shop
         run: python bench/run_bench.py juice http://127.0.0.1:3000
   crapi:

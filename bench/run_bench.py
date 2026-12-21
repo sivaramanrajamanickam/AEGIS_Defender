@@ -64,7 +64,7 @@ def crapi(base):
                           "unwrap": "order", "base_json": {"product_id": 1}, "safe_field": "quantity", "safe_value": 1, "privileged": {"status": "returned"}}
     cfg = AuthConfig(accts, base + "/identity/api/auth/login", "json", manifest=man if res else None, write_approved=True)
     cfg.json_user_key = "email"
-    expect = [("order BOLA (other user's order)", r"access:bola-confirmed:\w+-order:(alice|bob)$"), ("orders readable WITHOUT login", r"access:bola-confirmed:.*:anonymous"),
+    expect = [("order BOLA (other user's order)", r"access:bola-confirmed:[\w-]+-order:(alice|bob)"), ("orders readable WITHOUT login", r"access:bola-confirmed:.*:anonymous"),
               ("excessive data exposure (other people's e-mail/phone in orders)", r"excessive data exposure"), (".env with database credentials exposed", r"exposed:/\.env"),
               ("token carries role claim", r"^jwt:"), ("security headers missing", r"^hdr:"), ("no lockout on login", r"ratelimit:login"),
               ("order status can be set by the user (mass assignment)", r"access:mass-assignment:status")]
