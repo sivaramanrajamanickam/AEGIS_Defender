@@ -1,4 +1,4 @@
-# KEV coverage (auto-generated 2026-12-21)
+# KEV coverage (auto-generated 2026-12-22)
 
 CISA lists **1861** known exploited vulnerabilities. AEGIS has a ready remote test (community nuclei template, run in every assessment) for **621** of them (**33%**). The rest need a detected product/version match, the PC/host audit, or cannot be tested from outside at all. This page never claims a site is free of KEV flaws.
 
