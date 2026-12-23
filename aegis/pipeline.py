@@ -62,7 +62,8 @@ class ResourceMonitor:
 async def run_scan(store: Store, target_id: str, profile: str | None = None, repo: str | None = None,
                    tools: list[str] | None = None, max_parallel: int = 2, suppressions: list[dict] | None = None,
                    scan_id: str | None = None, enrich: bool = True, progress=None,
-                   crawl: dict | None = None, auth_cfg=None, zap_active: bool = False) -> str:
+                   crawl: dict | None = None, auth_cfg=None, zap_active: bool = False,
+                   on_check=None) -> str:
     tgt = store.get_target(target_id)
     guard = guard_for_target(store, tgt)
     auth_profile = guard.auth.profile
@@ -105,7 +106,9 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
         else:
             note("aegis-web", "running")
             t0 = time.time()
-            wa = await WebAuditor(guard, tgt.url, profile, crawl=crawl, auth_cfg=auth_cfg).run()
+            auditor = WebAuditor(guard, tgt.url, profile, crawl=crawl, auth_cfg=auth_cfg)
+            auditor.on_check = on_check
+            wa = await auditor.run()
             web_checks = [c.__dict__ for c in wa.checks]
             assets += wa.assets
             all_findings += wa.findings

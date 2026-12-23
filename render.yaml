@@ -1,0 +1,11 @@
+# Render blueprint for the public demo (free plan). See docs/PUBLIC_DEMO.md.
+services:
+  - type: web
+    name: aegis-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: public-demo
+    dockerfilePath: ./Dockerfile.demo
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"

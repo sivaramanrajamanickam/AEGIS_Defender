@@ -140,6 +140,7 @@ class WebAuditor:
         self.home_text = ""
         self._soft404 = None
         self.js_texts: list[str] = []
+        self.on_check = None                      # optional callback(CheckRecord): called when a check starts and when it ends
 
     # ----- plumbing ---------------------------------------------------------
     @staticmethod
@@ -179,6 +180,8 @@ class WebAuditor:
         if order[self.profile] < order[min_profile]:
             rec.status, rec.detail = "skipped", f"needs profile {min_profile}"
             return
+        if self.on_check:
+            self.on_check(rec)
         try:
             await fn()
             rec.status = "executed"
@@ -187,6 +190,8 @@ class WebAuditor:
             rec.status, rec.detail = "error", f"scope: {e}"
         except Exception as e:
             rec.status, rec.detail = "error", f"{type(e).__name__}: {e}"
+        if self.on_check:
+            self.on_check(rec)
 
     # ----- entry ------------------------------------------------------------
     async def run(self):

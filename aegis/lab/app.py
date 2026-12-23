@@ -98,6 +98,7 @@ def make_handler(st: State):
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True          # headers and body are separate writes: without this every answer waits ~40 ms
         def log_message(self, *a): pass
 
         # ---- helpers

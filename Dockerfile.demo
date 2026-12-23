@@ -1,0 +1,10 @@
+# Public demo only (aegis.demo): no dashboard, no saved data, visitors can scan nothing but the built-in sample site.
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN useradd -m -u 10001 aegis
+WORKDIR /app
+COPY pyproject.toml ./
+COPY aegis ./aegis
+RUN pip install --no-cache-dir .
+USER aegis
+CMD ["sh", "-c", "exec aegis demo --host 0.0.0.0 --port ${PORT:-10000}"]

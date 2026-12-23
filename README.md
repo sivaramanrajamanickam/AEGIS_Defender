@@ -94,3 +94,6 @@ host scope on every request and every redirect, and blocks private IPs unless ex
 
 `aegis scan URL ... --crawl-pages 300 --crawl-depth 5` follows links inside the authorised scope (GET only, never logout/delete/pay links).
 `aegis scan URL ... --account user:alice --account admin:bob --accounts-authorised` logs in once per client-supplied test account (passwords from env `AEGIS_PASS_USER`, `AEGIS_PASS_ADMIN` or a hidden prompt; never on the command line), crawls as each user, and tests session handling and access control between them. Credentials are held in memory only and are scrubbed from every stored result. See `docs/SETUP_GUIDE.md`.
+
+## Public demo
+`aegis demo` serves a page where anyone can watch AEGIS scan the built-in sample site, and nothing else. See [docs/PUBLIC_DEMO.md](docs/PUBLIC_DEMO.md).

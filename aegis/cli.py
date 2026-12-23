@@ -174,6 +174,12 @@ def cmd_serve(a):
     return 0
 
 
+def cmd_demo(a):
+    import uvicorn
+    uvicorn.run("aegis.demo:app", host=a.host, port=a.port)
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser("aegis", description="AEGIS website security assessment suite")
     sp = p.add_subparsers(dest="cmd", required=True)
@@ -225,6 +231,7 @@ def main(argv=None):
     lb.add_argument("--mode", choices=["vulnerable", "secure"], default="vulnerable"); lb.add_argument("--port", type=int, default=8099); lb.set_defaults(f=cmd_lab)
     st = sp.add_parser("selftest", help="Run AEGIS against the sample lab (vulnerable and fixed) and print what it found and missed"); st.add_argument("--no-browser", action="store_true"); st.set_defaults(f=cmd_selftest)
     sv = sp.add_parser("serve", help="Dashboard + API"); sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--port", type=int, default=8080); sv.set_defaults(f=cmd_serve)
+    dm = sp.add_parser("demo", help="Public demo page: visitors can only scan the built-in sample site (no password, no other target)"); dm.add_argument("--host", default="127.0.0.1"); dm.add_argument("--port", type=int, default=8090); dm.set_defaults(f=cmd_demo)
     a = p.parse_args(argv)
     return a.f(a)
 

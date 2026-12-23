@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AEGIS live demo</title><meta name="description" content="Watch AEGIS scan a sample school website and explain how to fix what it finds.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 4v9c0 8-5 13-12 15C9 28 4 23 4 15V6z' fill='%232fb8ac'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/demo.css"></head><body>
+<header><div class="wrap"><b>AEGIS</b><a href="#own">Scan your own website</a></div></header>
+<main class="wrap">
+<section class="intro">
+  <h1>Watch AEGIS scan a school website</h1>
+  <p>This is a real scan, run while you watch. The target is a practice site with invented teachers and records, and weaknesses planted on purpose. AEGIS finds them and explains each fix.</p>
+</section>
+<section aria-labelledby="pick">
+  <h2 id="pick">Choose a copy of the site</h2>
+  <div class="choices">
+    <button type="button" class="choice" data-mode="vulnerable"><b>Scan the weak site</b><span>Has planted weaknesses. How many will AEGIS find?</span></button>
+    <button type="button" class="choice" data-mode="secure"><b>Scan the repaired site</b><span>The same site after repair. Does AEGIS raise false alarms?</span></button>
+  </div>
+</section>
+<section id="live" hidden aria-live="polite">
+  <h2 id="live-title"></h2>
+  <p id="live-note"></p>
+  <progress id="bar" max="22" value="0" aria-label="Scan progress"></progress>
+  <ol id="steps"></ol>
+</section>
+<section id="result" hidden>
+  <h2 id="score"></h2>
+  <p id="score-note"></p>
+  <div id="sev" class="sev-row"></div>
+  <p class="links"><a id="r-client" target="_blank" rel="noopener">Open the plain-language report</a><a id="r-tech" target="_blank" rel="noopener">Open the technical report</a></p>
+  <h3>Compared with the list of planted weaknesses</h3>
+  <ul id="key"></ul>
+  <h3 id="f-title">Everything AEGIS reported</h3>
+  <div id="findings"></div>
+</section>
+<section id="own">
+  <h2>Scan your own website</h2>
+  <p>This page scans only the practice site, because testing a website without its owner's permission can be against the law. You can scan a website you own for free, from your own GitHub account:</p>
+  <ol class="how">
+    <li>Sign in to GitHub and open <a href="https://github.com/sivaramanrajamanickam/AEGIS_Defender/fork" target="_blank" rel="noopener">the AEGIS copy page</a>. Press <b>Create fork</b>.</li>
+    <li>In your copy, open the <b>Actions</b> tab and allow workflows to run.</li>
+    <li>Choose <b>AEGIS assessment (manual)</b>, then <b>Run workflow</b>.</li>
+    <li>Enter your website address, your name, and how you have permission. Leave the other boxes as they are.</li>
+    <li>When the run turns green, open it and download <b>aegis-report</b> at the bottom.</li>
+  </ol>
+  <p class="warn">A fork of a public project is public. Anyone signed in to GitHub may be able to see your run and download its report, so do not use this for a private or client website.</p>
+</section>
+<section><h2>What this demo does not show</h2>
+  <p>A good score here shows that these checks work on this practice site. It does not prove that any real website is secure. One planted weakness needs a full web browser, which this small free server does not have, so it is marked as not tested. Nothing about you is saved.</p></section>
+</main>
+<footer class="wrap">AEGIS was made by Siva, an English teacher in Melaka, Malaysia, for WORTEC 2027.</footer>
+<script src="/demo.js"></script></body></html>
