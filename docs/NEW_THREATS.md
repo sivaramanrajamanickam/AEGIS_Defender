@@ -1,8 +1,10 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-22
+Generated 2026-12-23
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
+| 2026-12-22 | CVE-2026-138442 | ServiceNow ServiceNow AI Platform | ServiceNow AI Platform Unsafe Reflection Vulnerability |
+| 2026-12-22 | CVE-2026-145459 | Apple iOS and iPadOS | Apple iOS and iPadOS SQL Injection Vulnerability |
 | 2026-12-18 | CVE-2026-152070 | Acronis Acronis Backup | Acronis Backup Improper Authorization Vulnerability |
 | 2026-12-18 | CVE-2026-152079 | Acronis Acronis Backup | Acronis Backup OS Command Injection Vulnerability |
 | 2026-12-18 | CVE-2026-146888 | Mitel MiCollab | Mitel MiCollab OS Command Injection Vulnerability |
