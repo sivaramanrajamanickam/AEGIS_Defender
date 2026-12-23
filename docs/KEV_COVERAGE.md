@@ -1,13 +1,13 @@
-# KEV coverage (auto-generated 2026-12-22)
+# KEV coverage (auto-generated 2026-12-23)
 
-CISA lists **1861** known exploited vulnerabilities. AEGIS has a ready remote test (community nuclei template, run in every assessment) for **621** of them (**33%**). The rest need a detected product/version match, the PC/host audit, or cannot be tested from outside at all. This page never claims a site is free of KEV flaws.
+CISA lists **1863** known exploited vulnerabilities. AEGIS has a ready remote test (community nuclei template, run in every assessment) for **621** of them (**33%**). The rest need a detected product/version match, the PC/host audit, or cannot be tested from outside at all. This page never claims a site is free of KEV flaws.
 
 ## Biggest gaps by vendor (entries without a remote test)
 
 | Vendor | KEV entries | with remote test |
 |---|---|---|
 | Microsoft | 396 | 27 |
-| Apple | 98 | 0 |
+| Apple | 99 | 0 |
 | Cisco | 106 | 18 |
 | Google | 78 | 1 |
 | Adobe | 84 | 16 |
