@@ -1,8 +1,12 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-23
+Generated 2026-12-24
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
+| 2026-12-23 | CVE-2026-156442 | Quantum CatDV | Quantum CatDV Server Improper Neutralization of Special Elements used in an SQL Command Vulnerability |
+| 2026-12-23 | CVE-2026-156441 | Quantum CatDV | Quantum CatDV Server Missing Authentication for Critical Function Vulnerability |
+| 2026-12-23 | CVE-2026-125615 | Six Apart Movable Type | Six Apart Movable Type OS Command Injection Vulnerability |
+| 2026-12-23 | CVE-2026-144980 | Six Apart Movable Type | Six Apart Movable Type Observable Discrepancy Vulnerability |
 | 2026-12-22 | CVE-2026-138442 | ServiceNow ServiceNow AI Platform | ServiceNow AI Platform Unsafe Reflection Vulnerability |
 | 2026-12-22 | CVE-2026-145459 | Apple iOS and iPadOS | Apple iOS and iPadOS SQL Injection Vulnerability |
 | 2026-12-18 | CVE-2026-152070 | Acronis Acronis Backup | Acronis Backup Improper Authorization Vulnerability |
@@ -74,5 +78,3 @@ Generated 2026-12-23
 | 2026-11-24 | CVE-2026-132224 | Optimizely Web Experimentation | Optimizely Web Experimentation External Control of Critical State Data Vulnerability |
 | 2026-11-24 | CVE-2026-131914 | Idunno AntiCsrf | Idunno AntiCsrf Deserialization of Untrusted Data Vulnerability |
 | 2026-11-24 | CVE-2026-132165 | Drupal Core | Drupal Core Remote Code Execution Vulnerability |
-| 2026-11-23 | CVE-2026-133968 | Project MONAI MONAI Label | Project MONAI MONAI Label Path Traversal Vulnerability |
-| 2026-11-23 | CVE-2026-134624 | N-able MailAssure | N-able MailAssure (SpamExperts) Server-Side Request Forgery (SSRF) Vulnerability |
