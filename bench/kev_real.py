@@ -68,13 +68,14 @@ def private_compose(d: str) -> list[int]:
                 continue
             keep.append(f"127.0.0.1:{host}:{inner}" + ("/udp" if str(p).endswith("/udp") else ""))
             ports.append(host)
+        s.setdefault("ulimits", {"nofile": 65536})                    # some older Java programs never start when the machine allows a billion open files
         if s.pop("ports", None) is not None and keep:
             s["ports"] = keep
     (Path(d) / "aegis-lab.yml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     return ports
 
 
-def answers(port: int) -> str:
+def answers(port: int, ready: bool = False) -> str:
     """'http' / 'https' / 'tcp' / ''"""
     for scheme in ("https", "http"):
         try:
@@ -83,7 +84,7 @@ def answers(port: int) -> str:
             urllib.request.urlopen(f"{scheme}://127.0.0.1:{port}/", timeout=5, context=ctx)  # nosec B310
             return scheme
         except urllib.error.HTTPError as e:
-            if e.code < 500:
+            if e.code < 500 or not ready:                  # an error page still is a website; while waiting for the start it means "not ready yet"
                 return scheme
         except Exception:  # noqa: BLE001 - not this protocol, or not ready
             continue
@@ -159,7 +160,7 @@ async def one(cve: str, c: dict) -> dict:
         if up.returncode:
             return {"state": "not_tested", "why": "container did not start: " + up.stderr.strip()[-160:]}
         end = time.time() + 240
-        while time.time() < end and not any(answers(p) in ("http", "https") for p in ports) and not (time.time() > end - 180 and any(answers(p) for p in ports)):
+        while time.time() < end and not any(answers(p, ready=True) in ("http", "https") for p in ports) and not (time.time() > end - 180 and any(answers(p) for p in ports)):
             await asyncio.sleep(4)
         if not any(answers(p) for p in ports):
             return {"state": "not_tested", "why": "the program never answered", "log": sh(*dc, "logs", "--tail", "4", cwd=c["dir"]).stdout[-300:]}
@@ -190,7 +191,7 @@ async def control() -> list[str]:
 
 async def main(vulhub, templates, shard="0", shards="1", only=""):
     allc = catalogue(vulhub, templates)
-    pick = {c: v for i, (c, v) in enumerate(allc.items()) if (c in only.split(",") if only else i % int(shards) == int(shard))}
+    pick = {c: v for i, (c, v) in enumerate((c, v) for c, v in allc.items() if not only or c in only.split(",")) if i % int(shards) == int(shard)}
     os.environ.setdefault("BENCH_TARGET_VERSION", "vulhub " + (sh("git", "-C", vulhub, "rev-parse", "--short", "HEAD").stdout.strip() or "?") + ", tests " + (sh("git", "-C", templates, "rev-parse", "--short", "HEAD").stdout.strip() or "?"))
     stamp = provenance.Stamp(f"kev-real-{shard}", sorted(allc))
     rows = {}

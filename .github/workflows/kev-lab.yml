@@ -2,6 +2,8 @@ name: CISA list test server (every entry, plus real vulnerable software)
 # 1. every entry of the list on a simulated machine, vulnerable and repaired   2. real vulnerable programs from public containers, on 127.0.0.1 of this throw-away machine only
 on:
   workflow_dispatch:
+    inputs:
+      only: {description: "Only these entries (CVE-..., comma separated); empty = all", default: ""}
 permissions:
   contents: read
 jobs:
@@ -22,7 +24,7 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
-      matrix: {shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}
+      matrix: {shard: "${{ fromJSON(inputs.only != '' && '[0,1,2,3]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]') }}"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,7 +42,8 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
       - run: sudo apt-get install -y -qq nmap
-      - run: python -m bench.kev_real /tmp/vulhub "$HOME/nuclei-templates" ${{ matrix.shard }} 16
+      - run: python -m bench.kev_real /tmp/vulhub "$HOME/nuclei-templates" ${{ matrix.shard }} ${{ inputs.only != '' && 4 || 16 }} "$ONLY"
+        env: {ONLY: "${{ inputs.only }}"}
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "kev-real-${{ matrix.shard }}", path: bench-out/}
