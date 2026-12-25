@@ -84,3 +84,4 @@ A clean result never proves a site has no access-control flaw.
 
 ## Pages that nothing links to
 Without the source code AEGIS finds only what is linked, named in scripts, described in an API document or offered by an error message. It does not guess hundreds of addresses. Give `--repo` and it reads the addresses from the source.
+- **Tests that change a target** (upload a file, change a setting, run a command) never run on an ordinary site, not even in the advanced profile. They need the writing approval and a manifest with `"disposable": true`. The flaws that only such a test can prove are then found by version, or not at all.

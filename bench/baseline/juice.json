@@ -1,27 +1,20 @@
 {
  "target": "juice",
  "provenance": {
-  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
-  "run_id": "51777736006",
+  "target": "juice",
+  "aegis_commit": "49b515a09fd6b2b5c589cce1fe073216e888ed5a",
+  "uncommitted_changes": false,
+  "run_id": "51817006061",
   "run_attempt": "1",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51817006061",
   "target_version": "bkimminich/juice-shop@c8288fd89be5",
-  "checklist_version": "b30799e28063"
- },
- "found": {
-  "ftp folder listing is browsable": true,
-  "metrics endpoint exposed": true,
-  "API docs public": true,
-  "basket BOLA (other user's basket)": true,
-  "CORS allows any origin": true,
-  "security headers missing": true,
-  "token weaknesses": true,
-  "DOM XSS proven in browser": true,
-  "SQL injection (search)": true,
-  "open redirect (allow-list bypass)": true,
-  "admin configuration readable without login": true,
-  "SQL injection on login": true,
-  "admin registration (mass assignment)": true,
-  "sensitive data returned without login": true
+  "checklist_version": "b30799e28063",
+  "checklist_items": 14,
+  "started": "2026-12-25T16:53:36+00:00",
+  "note": "",
+  "runtime_seconds": 209,
+  "cpu_seconds": 16,
+  "peak_memory_mb": 108
  },
  "states": {
   "ftp folder listing is browsable": "found",
@@ -38,5 +31,21 @@
   "SQL injection on login": "found",
   "admin registration (mass assignment)": "found",
   "sensitive data returned without login": "found"
+ },
+ "found": {
+  "ftp folder listing is browsable": true,
+  "metrics endpoint exposed": true,
+  "API docs public": true,
+  "basket BOLA (other user's basket)": true,
+  "CORS allows any origin": true,
+  "security headers missing": true,
+  "token weaknesses": true,
+  "DOM XSS proven in browser": true,
+  "SQL injection (search)": true,
+  "open redirect (allow-list bypass)": true,
+  "admin configuration readable without login": true,
+  "SQL injection on login": true,
+  "admin registration (mass assignment)": true,
+  "sensitive data returned without login": true
  }
 }
