@@ -1,5 +1,5 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-24
+Generated 2026-12-25
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
@@ -75,6 +75,3 @@ Generated 2026-12-24
 | 2026-11-25 | CVE-2026-133311 | Mitel MiCollab | Mitel MiCollab Weak Authentication Vulnerability |
 | 2026-11-25 | CVE-2026-133303 | Mitel MiCollab | Mitel MiCollab XML Injection Vulnerability |
 | 2026-11-25 | CVE-2026-133323 | Mitel MiCollab | Mitel MiCollab OS Command Injection Vulnerability |
-| 2026-11-24 | CVE-2026-132224 | Optimizely Web Experimentation | Optimizely Web Experimentation External Control of Critical State Data Vulnerability |
-| 2026-11-24 | CVE-2026-131914 | Idunno AntiCsrf | Idunno AntiCsrf Deserialization of Untrusted Data Vulnerability |
-| 2026-11-24 | CVE-2026-132165 | Drupal Core | Drupal Core Remote Code Execution Vulnerability |
