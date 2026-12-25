@@ -16,6 +16,7 @@ from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 
 from ..models import Finding, Verification as V
 from ..scope import ScopeError
+from . import crawler
 
 CONF, LIKELY = V.CONFIRMED.value, V.LIKELY.value
 REDIRECT_PARAM = re.compile(r"(?i)^(u|go|jump|out|back|ru|r_url|url|next|redirect|redirect_uri|redirect_url|return|returnurl|return_to|goto|dest|destination|continue|target|to|redir|callback|forward|link)$")
@@ -59,7 +60,7 @@ def targets(res, cap=40):
             if key not in seen:
                 seen.add(key)
                 out.append((full, k))
-    return out[:cap]
+    return [(u, k) for u, k in out if not crawler.SWITCH_NAME.match(k) and not crawler.SWITCH_LINK.search(u)][:cap]
 
 
 FILE_PARAM = re.compile(r"(?i)(file|page|path|include|template|doc|document|folder|dir|load|read|view|inc|lang|module|name)")
@@ -335,7 +336,6 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
     if not (cfg and getattr(cfg, "write_approved", False)):
         return out, 0
     aud.g.require_profile("advanced")
-    from . import crawler
     from urllib.parse import urljoin
     done = aud.__dict__.setdefault("_probed", {})
     n = 0
@@ -511,10 +511,9 @@ async def run_posts(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
                                    remediation="Disable DTDs and external entities in the XML parser (e.g. defusedxml in Python, FEATURE_SECURE_PROCESSING in Java), or switch to JSON."))
             # multipart XML upload: fields come from the endpoint's own GET page (a file input), never guessed
             try:
-                from . import crawler as _cr
                 pg = await aud.get(key, client=client)
                 if pg is not None and "html" in pg.headers.get("content-type", ""):
-                    for f2 in _cr.parse_html(pg.text[:300_000]).forms:
+                    for f2 in crawler.parse_html(pg.text[:300_000]).forms:
                         for fi in [x for x in f2["inputs"] if x["type"] == "file" and x["name"]]:
                             t3 = "AEGIS" + secrets.token_hex(3)
                             doc = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "{t3}">]><r><a>&x;</a><name>&x;</name></r>'

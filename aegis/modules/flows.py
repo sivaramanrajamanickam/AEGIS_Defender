@@ -183,7 +183,7 @@ class Flows(Stateful):
         host = urlparse(self.aud.base).netloc
         for h in crawler.parse_html(text[:600_000]).links:
             u = crawler.normalise(urljoin(page, h)) if not h.startswith(("mailto:", "tel:", "javascript:", "#", "data:")) else ""
-            if u and urlparse(u).netloc == host and u not in res.pages and u not in out and not LEAVE.search(u) and not crawler.STATIC_EXT.search(u) \
+            if u and urlparse(u).netloc == host and u not in res.pages and u not in out and not LEAVE.search(u) and not crawler.SWITCH_LINK.search(u) and not crawler.STATIC_EXT.search(u) \
                     and shape(u) not in {shape(x) for x in out}:
                 out.append(u)
         return out

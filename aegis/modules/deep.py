@@ -165,6 +165,8 @@ class Deep(Stateful):
         found: dict = {}
 
         def put(key, a, who):
+            if a.method == "GET" and any(crawler.SWITCH_NAME.match(n) for n in a.fields):
+                return                                                # it turns something on or off for everybody
             e = found.setdefault(key, (a, []))
             if who not in e[1]:
                 e[1].append(who)
