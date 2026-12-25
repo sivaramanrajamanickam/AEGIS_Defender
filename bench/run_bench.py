@@ -259,6 +259,14 @@ def nua5(base):
         ("open redirect", r"probe:redirect:/redirect"), ("open redirect (logout)", r"probe:redirect:/logout"), ("backup exposed", r"exposed:/backup"), ("API keys exposed", r"(api:sensitive|exposed)\S*/admin/api\.json")])
 
 
+def leaks(findings, accounts) -> list[str]:
+    """Rule and field (never the value) where a credential shows. Each field is read by itself: inside JSON text, a sentence that begins with the word
+    "password" would look like a stored value."""
+    known = [s for a in accounts for s in (a.bearer, a.password) if s]
+    return sorted({f"{f.rule_id.split(':')[0]}.{k}" for f in findings for k, v in f.__dict__.items()
+                   for text in (v if isinstance(v, list) else [v]) if isinstance(text, str) and any(shows_secret(text, s) for s in known)})
+
+
 def main(kind, base):
     if kind == "lab":
         return lab_negative()
@@ -333,9 +341,8 @@ def main(kind, base):
     for a in wa.assets:
         if a["type"] == "access_matrix":
             print("\nACCESS MATRIX:", json.dumps(a["matrix"]))
-    blob = json.dumps([f.__dict__ for f in wa.findings], default=str)
-    leaked = [s for a in cfg.accounts for s in (a.bearer, a.password) if s and shows_secret(blob, s)]
-    print("\nSECRET LEAK CHECK:", "LEAK FOUND" if leaked else "no credential or token appears in the findings")
+    leaked = leaks(wa.findings, cfg.accounts)
+    print("\nSECRET LEAK CHECK:", "LEAK FOUND in " + ", ".join(leaked) if leaked else "no credential or token appears in the findings")
     return 1 if leaked else 0
 
 

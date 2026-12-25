@@ -181,3 +181,14 @@ def test_firebase_key_is_public_by_design_but_other_keys_are_not():
     key = "AIza" + "x" * 35
     assert apiexpo.public_by_design(key, '{"apiKey": "%s", "authDomain": "demo.firebaseapp.com"}' % key)
     assert not apiexpo.public_by_design(key, 'maps("%s")' % key) and not apiexpo.public_by_design("sk_live_" + "1" * 24, "authDomain")
+
+
+def test_leak_check_finds_real_values_and_not_own_sentences():
+    from aegis.models import Finding
+    from aegis.modules.auth import Account
+    from bench.run_bench import leaks
+    def f(text):
+        return [Finding(title="t", category="c", severity="low", asset="a", source="s", rule_id="crawl:x", evidence=text)]
+    accounts = [Account("a", "a", "password"), Account("b", "b", "", bearer="tok-12345")]
+    assert leaks(f("password input on an http:// page"), accounts) == []
+    assert leaks(f("sent login=a&password=password"), accounts) == ["crawl.evidence"] == leaks(f("header tok-12345 seen"), accounts)
