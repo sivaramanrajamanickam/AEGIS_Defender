@@ -66,3 +66,9 @@ def test_zap_garbage_output_is_an_error_not_zero_findings():
     import pytest
     with pytest.raises(RuntimeError):
         ZAP().parse("docker exploded", "http://t.example", "")
+
+
+def test_nmap_reads_the_activemq_number_from_its_greeting():
+    xml = ('<nmaprun><host><address addr="10.0.0.5"/><ports><port protocol="tcp" portid="61616"><state state="open"/><service name="apachemq" product="ActiveMQ OpenWire transport"/>'
+           '<script id="fingerprint-strings" output="&#xa;  NULL: &#xa;    ProviderName&#xa;    ActiveMQ&#xa;    ProviderVersion&#xa;    5.17.3"/></port></ports></host></nmaprun>')
+    assert Nmap().parse("", "10.0.0.5", xml)[1][0]["version"] == "ActiveMQ OpenWire transport 5.17.3"

@@ -151,6 +151,9 @@ class Nmap(Adapter):
                 name = svc.get("name", "") if svc is not None else ""
                 ver = " ".join(filter(None, [svc.get("product"), svc.get("version"), svc.get("extrainfo")])) if svc is not None else ""
                 ver = (ver + " " + " ".join(s.get("output", "")[:120] for s in p.findall("script") if s.get("id") == "banner")).strip()
+                amq = next((m for s in p.findall("script") for m in [re.search(r"ProviderVersion\W+(\d+(?:\.\d+)+)", s.get("output", ""))] if m), None)
+                if amq and "ActiveMQ" in ver:                        # its greeting carries the number, nmap only shows the name
+                    ver = f"ActiveMQ OpenWire transport {amq.group(1)}"
                 assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver})
                 if port in self.RISKY:
                     findings.append(Finding(
