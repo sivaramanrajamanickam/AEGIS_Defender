@@ -25,6 +25,7 @@ RULES = [
     ("/administrator/manifests/files/joomla.xml", r"(?i)joomla[\s\S]{0,900}?<version>" + N, "joomla", "joomla\\!", "Joomla"),
     ("/api/session/properties", r'"tag"\s*:\s*"v\d\.(\d+(?:\.\d+)+)"', "metabase", "metabase", "Metabase"),
     ("/config", r'"flink-version"\s*:\s*"' + N, "apache", "flink", "Apache Flink"),
+    ("/versions", r'"core"\s*:\s*"' + N + r'"[^}]{0,60}"gremlin"', "apache", "hugegraph", "Apache HugeGraph"),
     ("/api/v1/version", r'"package"\s*:\s*"Langflow[^}]{0,80}"version"\s*:\s*"' + N, "langflow", "langflow", "Langflow"),
     ("/api/v1/version", r'"version"\s*:\s*"' + N + r'"[^}]{0,80}"package"\s*:\s*"Langflow', "langflow", "langflow", "Langflow"),
     ("/rest/settings", r'"versionCli"\s*:\s*"' + N, "n8n", "n8n", "n8n"),
@@ -34,7 +35,23 @@ RULES = [
     ("/phpmyadmin/README", r"phpMyAdmin[\s\S]{0,200}?Version " + N, "phpmyadmin", "phpmyadmin", "phpMyAdmin"),
     ("/aegis-no-such-page", r"<h3>Apache Tomcat/" + N, "apache", "tomcat", "Apache Tomcat"),
 ]
-PATTERNS = [(re.escape(name) + r" version " + N, vendor, product, name) for _, _, vendor, product, name in RULES]
+# how nmap words the greeting of a service that is not a website (used on the "port" lines of the asset list)
+SERVICES = [
+    (r"ActiveMQ OpenWire transport " + N, "apache", "activemq", "Apache ActiveMQ"),
+    (r"Samba smbd " + N, "samba", "samba", "Samba"),
+    (r"Exim smtpd " + N, "exim", "exim", "Exim"),
+    (r"ProFTPD " + N, "proftpd", "proftpd", "ProFTPD"),
+    (r"Redis key-value store " + N, "redis", "redis", "Redis"),
+    (r"MongoDB " + N, "mongodb", "mongodb", "MongoDB"),
+    (r"Apache httpd " + N, "apache", "http_server", "Apache HTTP Server"),
+    (r"nginx " + N, "nginx", "nginx", "nginx"),
+    (r"MiniServ " + N, "webmin", "webmin", "Webmin"),
+    (r"Elasticsearch REST API " + N, "elastic", "elasticsearch", "Elasticsearch"),
+    (r"CouchDB httpd " + N, "apache", "couchdb", "Apache CouchDB"),
+]
+# CISA/NVD file some products under more than one name; the version is compared under each of them
+ALSO = {"nexus": ("nexus_repository_manager",), "jira_server": ("jira", "jira_data_center"), "liferay_portal": ("digital_experience_platform",)}
+PATTERNS = [(re.escape(name) + r" version " + N, vendor, p, name) for _, _, vendor, product, name in RULES for p in (product, *ALSO.get(product, ()))]
 
 
 async def look(get, base: str) -> list[str]:

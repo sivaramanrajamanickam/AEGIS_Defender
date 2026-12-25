@@ -188,6 +188,25 @@ def _nua(items, creds=None, login=""):
     return [(n, rx) for n, rx in items]
 
 
+def signup(base, path) -> list[Account]:
+    """Two ordinary users through the site's own sign-up form. Without them nobody can tell whether one user can reach another user's records."""
+    from aegis.modules import crawler
+    out = []
+    for n in ("alice", "bob"):
+        c = httpx.Client(base_url=base, timeout=30, follow_redirects=True)
+        u, pw = f"{n}{uuid.uuid4().hex[:5]}", "Bench#" + uuid.uuid4().hex[:8]
+        try:
+            form = next(f for f in crawler.parse_html(c.get(path).text).forms if any(x["type"] == "password" for x in f["inputs"]))
+            data = {x["name"]: pw if x["type"] == "password" else f"{u}@bench.test" if "mail" in x["name"].lower() or x["type"] == "email" else x["value"] or u for x in form["inputs"] if x["name"]}
+            r = c.post(form["action"] or path, data=data)
+            print(f"[setup] sign-up {n}: HTTP {r.status_code}")
+            name = next((v for k, v in data.items() if "user" in k.lower() or "mail" in k.lower()), u)
+            out.append(Account(n, name, pw))
+        except (StopIteration, httpx.HTTPError) as e:
+            print(f"[setup] sign-up {n} failed: {type(e).__name__}")
+    return out
+
+
 def nua1(base):
     # two ordinary users from the lab's own seed file (a throw-away container); the README publishes no account for this lab
     return AuthConfig([Account("sarah", "sarah_dev", "password123"), Account("mike", "mike_cloud", "password123")], base + "/login", "form", write_approved=True), _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (post view, path parameter)", r"probe:sqli:/post"), ("reflected XSS", r"probe:reflect"), ("stored XSS", r"probe:stored"),
@@ -207,7 +226,7 @@ def nua2(base):
 
 
 def nua3(base):
-    cfg = AuthConfig([Account("admin", "admin", "adminpass")], base + "/auth/login", "form", write_approved=True)
+    cfg = AuthConfig([Account("admin", "admin", "adminpass")] + signup(base, "/register"), base + "/auth/login", "form", write_approved=True)
     return cfg, _nua([("SQLi (login)", r"sqli-login:/auth/login|probe:sqli:/auth/login"), ("SQLi (blind, time-based)", r"probe:sqli:/restaurants"), ("reflected XSS", r"probe:reflect:/search"), ("DOM XSS (feedback preview)", r"xss:runtime|domxss"),
         ("SSTI (template eval)", r"probe:ssti:/admin/announcement"), ("SSTI (offer)", r"probe:ssti:/admin/offer"), ("IDOR (view order)", r"access:.*order|auth:cross:.*order"), ("IDOR (delete order)", r"access:.*order/delete|bfla"),
         ("path traversal (receipt)", r"probe:traversal:/receipt/download"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"), ("debug API data exposure", r"/api/debug"), ("admin config exposure", r"/admin/config"),

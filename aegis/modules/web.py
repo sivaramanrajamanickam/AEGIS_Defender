@@ -253,6 +253,7 @@ class WebAuditor:
                 self.checks.append(CheckRecord("authenticated", "authenticated", "skipped", "no test account supplied: only what a visitor can reach was assessed"))
             steps.append(("param-probes", "injection", "advanced", self.check_probes))
             steps.append(("stateful", "injection", "advanced", self.check_stateful))
+            steps.append(("library-flaws", "cve-detection", "advanced", self.check_knownflaws))
             steps.append(("proxy-cache", "access-control", "advanced", self.check_edge))
             if self.crawl_opts.get("js"):
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
@@ -383,6 +384,7 @@ class WebAuditor:
             self.findings += await access.anonymous_api(self, label, s, res)
             self.findings += access.jwt_findings(self, label, s)
             try:
+                tokens.signed_cookies(self, s.client.cookies.jar, f"'{label}'")
                 fs, note = await tokens.forge_tests(self, label, s, res)
                 self.findings += fs
                 self.details["authenticated"] += f" [{label}] forged-token test: {note}."
@@ -410,6 +412,12 @@ class WebAuditor:
         fs, note = await stateful.run(self)
         self.findings += fs
         self.details["stateful"] = note
+
+    async def check_knownflaws(self):
+        from . import knownflaws
+        fs, note = await knownflaws.run(self)
+        self.findings += fs
+        self.details["library-flaws"] = note
 
     async def check_domxss(self):
         from . import domxss, auth
@@ -515,10 +523,10 @@ class WebAuditor:
         for k in ("server", "x-powered-by", "x-generator", "x-aspnet-version", "x-jenkins", "x-owa-version"):
             if h.get(k):
                 tech.append(f"{k}: {h[k]}")
-        m = re.search(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)', t, re.I)
+        m = re.search(r'<meta[^>]{1,300}name=["\']generator["\'][^>]{1,300}content=["\']([^"\']+)', t, re.I)
         if m:
             tech.append("generator: " + m.group(1))
-        for label, rx in (("confluence version", r'(?=[\s\S]*(?:confluence-|name="confluence|Confluence))<meta[^>]+name="ajs-version-number"[^>]+content="([\d.]+)"'), ("teamcity version", r"TeamCity(?:</a>)?\s+(?:Enterprise|Professional)?\s*(?:Version )?(\d{4}\.\d+(?:\.\d+)?)"),
+        for label, rx in (("confluence version", r'<meta[^>]{1,200}name="ajs-version-number"[^>]{1,200}content="([\d.]+)"' if "onfluence" in t else r"(?!)"), ("teamcity version", r"TeamCity(?:</a>)?\s+(?:Enterprise|Professional)?\s*(?:Version )?(\d{4}\.\d+(?:\.\d+)?)"),
                           ("grafana version", r'"buildInfo":\{[^}]*"version":"([\d.]+)')):
             m = re.search(rx, t)
             if m:
@@ -573,7 +581,7 @@ class WebAuditor:
                          url=self.base + "/", evidence=f"{k}: {v}", confidence="high", verification=CONF, cwe=["CWE-200"],
                          rule_id=f"disc:{k}", impact="Helps attackers pick exploits for the exact version.",
                          remediation="Suppress version banners (e.g. ServerTokens Prod, expose_php=Off, remove X-Powered-By).")
-        m = re.search(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)', self.home_text, re.I)
+        m = re.search(r'<meta[^>]{1,300}name=["\']generator["\'][^>]{1,300}content=["\']([^"\']+)', self.home_text, re.I)
         if m and re.search(r"\d+\.\d+", m.group(1)):
             self.add(title="CMS/generator version disclosed in HTML", category="info-disclosure", severity="low", url=self.base + "/",
                      evidence=m.group(0)[:200], confidence="high", verification=CONF, cwe=["CWE-200"], rule_id="disc:generator",
@@ -586,6 +594,8 @@ class WebAuditor:
                 break
 
     async def check_cookies(self):
+        from . import tokens
+        tokens.signed_cookies(self, self.client.cookies.jar)
         https = self.base.startswith("https")
         raw = self.home.headers.get_list("set-cookie")
         for sc in raw:

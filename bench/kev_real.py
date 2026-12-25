@@ -2,7 +2,7 @@
 
 Safety: every container listens on 127.0.0.1 only, one at a time, on a throw-away GitHub machine; nothing here may be pointed at another computer.
 Each entry can be found in two ways, counted separately:
-  test      AEGIS' known-exploited tests (nuclei) got the tell-tale answer from the running program
+  test      AEGIS' known-exploited tests (nuclei) or its own checks got the tell-tale answer from the running program
   version   AEGIS read the version the program shows and it is on the affected list
 Control: the same tests run against a plain, healthy web server and must stay silent.
 
@@ -24,7 +24,8 @@ from pathlib import Path
 import yaml
 
 from aegis import intel, kev
-from aegis.adapters.tools import NucleiKev
+from aegis.adapters.tools import NucleiKev, Nmap
+from aegis.modules.auth import AuthConfig
 from aegis.modules.web import WebAuditor
 from bench import provenance
 from bench.run_bench import guard
@@ -92,7 +93,16 @@ def answers(port: int) -> str:
         return ""
 
 
-async def look(cve: str, ports: list[int]) -> dict:
+def entry_pages(d: str, port: int) -> list[dict]:
+    """The addresses the program's own notes tell a user to open (an operator would name them too): these programs often have no home page."""
+    f = Path(d) / "README.md"
+    text = f.read_text(encoding="utf-8") if f.exists() else ""
+    found = re.findall(r"https?://(?:your-ip|localhost|127\.0\.0\.1)(?::(\d+))?(/[\w./\-]+)", text)
+    found += [("", "/" + n) for n in re.findall(r"(?m)^ *- ([\w-]+\.(?:cgi|php|jsp|action))$", text)]
+    return [{"method": "GET", "path": p.rstrip(".")} for p in dict.fromkeys(p for n, p in found if not n or int(n) == port)][:6]
+
+
+async def look(cve: str, ports: list[int], folder: str = "", scan: bool = True) -> dict:
     row = {"test": False, "version": False, "advice": "", "notes": []}
     kinds = {p: answers(p) for p in ports}
     for port, kind in kinds.items():
@@ -105,11 +115,25 @@ async def look(cve: str, ports: list[int]) -> dict:
             row["notes"].append(f"{port}: {r.status} {r.detail[:80]}")
         if any(cve in f.cve or cve.lower() in f.rule_id.lower() for f in r.findings):
             row["test"] = True
-        if kind != "tcp" and not row["version"]:
-            wa = WebAuditor(guard(), f"{kind}://127.0.0.1:{port}", "active_safe")
+        if scan and kind == "tcp" and not row["test"]:                # not a website: read the greeting of the service
+            nm = Nmap()
+            nm.ports, nm.timeout = str(port), 120
+            r = await nm.run("127.0.0.1", rps=20, profile="advanced")
+            if r.status != "ok":
+                row["notes"].append(f"{port}: nmap {r.status} {r.detail[:60]}")
+            hit = next((f for f in intel.kev_stack_findings(r.assets, [], [], "127.0.0.1") if cve in f.cve and f.rule_id.startswith("kev-version")), None)
+            if hit:
+                row["version"], row["advice"] = True, next((x for x in hit.remediation.splitlines() if x.startswith(cve)), "")
+        if scan and kind != "tcp" and not row["test"]:
+            wa = WebAuditor(guard(), f"{kind}://127.0.0.1:{port}", "advanced", auth_cfg=AuthConfig([], "", "form", write_approved=True, manifest={"disposable": True}), crawl={"seeds": entry_pages(folder, port), "max_pages": 25})
             try:
-                await asyncio.wait_for(wa.run(), 240)
+                try:
+                    await asyncio.wait_for(wa.run(), 420)
+                except asyncio.TimeoutError:                              # what was read before the limit still counts
+                    row["notes"].append(f"{port}: page scan stopped at 7 minutes")
                 fs = intel.kev_stack_findings(wa.assets, wa.findings, [], "127.0.0.1")
+                if any(cve in f.cve for f in wa.findings if f.source.startswith("aegis-") and not f.rule_id.startswith("kev-version")):
+                    row["test"] = True
                 hit = next((f for f in fs if cve in f.cve and f.rule_id.startswith("kev-version")), None)
                 if hit:
                     row["version"], row["advice"] = True, next((x for x in hit.remediation.splitlines() if x.startswith(cve)), "")
@@ -136,9 +160,10 @@ async def one(cve: str, c: dict) -> dict:
         if not any(answers(p) for p in ports):
             return {"state": "not_tested", "why": "the program never answered", "log": sh(*dc, "logs", "--tail", "4", cwd=c["dir"]).stdout[-300:]}
         row = {}
-        for wait in (5, 30, 60):                                      # large Java programs need a while after the first answer
+        for wait in (10, 60):                                      # large Java programs need a while after the first answer
             await asyncio.sleep(wait)
-            row = await look(cve, ports)
+            new = await look(cve, ports, c["dir"], scan=not row.get("version"))
+            row = {**new, "version": new["version"] or row.get("version", False), "advice": new["advice"] or row.get("advice", "")}
             if row["test"]:
                 break
         return {"state": "found" if row["test"] or row["version"] else "missed", **row, "test_kind": c["kind"] or "none exists"}

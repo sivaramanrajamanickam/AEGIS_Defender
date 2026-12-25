@@ -99,6 +99,7 @@ WEB_PATTERNS = [
     (r"(?i)GeoServer (\d+(?:\.\d+)+)", "osgeo", "geoserver", "GeoServer"),
     (r"LiteSpeed/(\d+\.\d+\.\d+)", "litespeedtech", "litespeed_web_server", "LiteSpeed"),
     *identify.PATTERNS,
+    *identify.SERVICES,
 ]
 
 

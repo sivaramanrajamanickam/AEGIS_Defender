@@ -86,6 +86,7 @@ def kev_stack_findings(assets, findings, kev: list[dict], asset: str, recent_day
     from . import kev as kevmod
     from .vulns import web_stack
     texts = [str(t) for a in assets if a.get("type") == "http_service" for t in list(a.get("tech", [])) + [a.get("server", "")]] + [f.evidence for f in findings if f.rule_id.startswith("disc:")]
+    texts += [f"{a.get('version', '')}" for a in assets if a.get("type") == "port" and a.get("version")]          # services that are not websites (nmap reads their greeting)
     versioned = set()
     for it in web_stack(texts):                              # version visible: compare it with the affected ranges instead of guessing
         _, _, _, vendor, product = it["cpe"].split(":")[:5]

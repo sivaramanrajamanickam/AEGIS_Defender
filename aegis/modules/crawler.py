@@ -51,7 +51,7 @@ COMMENT_HINT = re.compile(r"(?i)(password|passwd|secret|api[_-]?key|token|creden
 class _Parser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.links, self.scripts, self.forms, self.comments = [], [], [], []
+        self.links, self.scripts, self.forms, self.comments, self.media = [], [], [], [], []
         self.title, self._in_title, self._form = "", False, None
 
     def handle_starttag(self, tag, attrs):
@@ -62,6 +62,8 @@ class _Parser(HTMLParser):
             self.links.append(a["src"])
         elif tag == "script" and a.get("src"):
             self.scripts.append(a["src"])
+        elif tag in ("img", "source", "video", "audio", "embed", "object") and "?" in (a.get("src") or a.get("data") or ""):
+            self.media.append(a.get("src") or a["data"])          # a picture address with a parameter (image proxies, download handlers) is an input like any other
         elif tag == "meta" and a.get("http-equiv", "").lower() == "refresh":
             m = re.search(r"url=(\S+)", a.get("content", ""), re.I)
             if m:
@@ -250,6 +252,11 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
             res.forms.append(f)
         if r.is_redirect and r.headers.get("location"):
             enqueue(urljoin(url, r.headers["location"]), depth + 1)
+        for m in p.media + (p.links if depth >= max_depth else []):    # not fetched as pages, but their parameters are tested
+            full = normalise(urljoin(url, m))
+            pu = urlparse(full)
+            if pu.query and pu.netloc == urlparse(aud.base).netloc and not UNSAFE_URL.search(full) and len(res.api_urls) < 200:
+                res.api_urls.add(full)
         if depth >= max_depth:
             if p.links:
                 res.skipped["beyond depth limit"] += len(p.links)

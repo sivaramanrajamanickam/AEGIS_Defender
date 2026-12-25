@@ -158,7 +158,7 @@ def build(kev: list[dict], cache: Path) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cache", default="/tmp/kev-cache")
+    ap.add_argument("--cache", default="/tmp/kev-cache")                     # nosec B108 - public downloads only, path can be changed
     ap.add_argument("--out", default=str(ROOT / "aegis" / "kev_rules.json.gz"))
     a = ap.parse_args()
     kev = json.loads((ROOT / "data" / "kev_snapshot.json").read_text(encoding="utf-8"))["vulnerabilities"]

@@ -110,6 +110,7 @@ class NucleiKev(Nuclei):
 
 class Nmap(Adapter):
     id, kind, timeout, min_profile = "nmap", "domain", 600, "active_safe"
+    ports = ""                                                      # limit to some ports (used by the test server)
     categories = ["network-ports"]
     RISKY = {21: "FTP", 23: "Telnet", 25: "SMTP", 111: "RPC", 135: "MSRPC", 139: "NetBIOS", 445: "SMB",
              1433: "MSSQL", 1521: "Oracle", 2375: "Docker API (unauthenticated)", 3306: "MySQL", 3389: "RDP",
@@ -117,7 +118,7 @@ class Nmap(Adapter):
              27017: "MongoDB", 5984: "CouchDB", 2049: "NFS"}
 
     def command(self, target, outfile, rps, profile):
-        return ["nmap", "-sV", "--top-ports", "1000", "-T3", "--max-rate", str(max(10, int(rps * 20))),
+        return ["nmap", "-sV", *(["-p", self.ports] if self.ports else ["--top-ports", "1000"]), "-T3", "--max-rate", str(max(10, int(rps * 20))),
                 "-oX", outfile, "-Pn", target]
 
     def parse(self, raw, target, file_text):
@@ -134,7 +135,7 @@ class Nmap(Adapter):
                 port = int(p.get("portid"))
                 svc = p.find("service")
                 name = svc.get("name", "") if svc is not None else ""
-                ver = " ".join(filter(None, [svc.get("product"), svc.get("version")])) if svc is not None else ""
+                ver = " ".join(filter(None, [svc.get("product"), svc.get("version"), svc.get("extrainfo")])) if svc is not None else ""
                 assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver})
                 if port in self.RISKY:
                     findings.append(Finding(

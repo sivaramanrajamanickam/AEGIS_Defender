@@ -29,6 +29,38 @@ def enc(d) -> str:
     return b64(json.dumps(d, separators=(",", ":")).encode())
 
 
+# keys that products or their example files ship with; whoever knows the key can write themselves an administrator's session
+SHIPPED_KEYS = ["\x02\x01thisismyscretkey\x01\x02\\e\\y\\y\\h", "\x02\x01thisismyscretkey\x01\x02\\\\e\\\\y\\\\y\\\\h", "CHANGE_ME_TO_A_COMPLEX_RANDOM_SECRET", "thisISaSECRET_1234", "YOUR_OWN_RANDOM_GENERATED_SECRET_KEY", "TEST_NON_DEV_SECRET",
+                "temporary_key", "secret_key", "SECRET_KEY", "super-secret-key", "super secret key", "supersecretkey", "your-secret-key", "your_secret_key", "changethis", "CHANGEME", "dev-secret-key", "flask-secret", "my-secret-key"]
+
+
+def shipped_key(cookie: str) -> str:
+    """The guessable key a Flask session cookie is signed with, or ''. Pure arithmetic on a cookie the site gave us: no request is sent."""
+    body, _, sig = cookie.strip('"').rpartition(".")
+    if body.count(".") not in (1, 2) or len(sig) not in (27, 43):
+        return ""
+    for w in SHIPPED_KEYS + access.WEAK_SECRETS:
+        for alg in ("sha1", "sha256"):
+            k = hmac.new(w.encode("latin-1"), b"cookie-session", alg).digest()
+            if hmac.compare_digest(b64(hmac.new(k, body.encode("latin-1", "ignore"), alg).digest()), sig):
+                return w
+    return ""
+
+
+def signed_cookies(aud, jar, who: str = "a visitor") -> None:
+    for c in jar:
+        key = shipped_key(c.value or "")
+        rule = f"cookie:known-key:{c.name}"
+        if not key or any(f.rule_id == rule for f in aud.findings):
+            continue
+        superset = "superset" in (aud.home.text[:300_000].lower() if getattr(aud, "home", None) is not None else "")
+        shipped = "superset" if superset else ""
+        aud.add(title=f"The session cookie '{c.name}' is signed with a publicly known key" + (" (Apache Superset, CVE-2023-27524)" if shipped else ""), category="session-management", severity="critical", url=aud.base + "/",
+                evidence=f"The signature on the cookie given to {who} was recomputed with a key from a public list ({key[:2]!r}..., {len(key)} characters) and matches. No forged cookie was sent.", confidence="high", verification=V.CONFIRMED.value,
+                rule_id=rule, cwe=["CWE-1188", "CWE-347"], cve=["CVE-2023-27524"] if shipped else [], impact="Anyone who knows the key can write a valid session for any user, an administrator included.",
+                remediation="Set SECRET_KEY to a long random value (for example the output of `openssl rand -base64 42`), restart, and sign everybody out." + (" Update Apache Superset to 2.1.0 or later, which refuses to start with the shipped key." if shipped else ""))
+
+
 def hs(hdr: dict, payload: str, key: bytes, alg="HS256") -> str:
     head = enc({**hdr, "alg": alg}) + "." + payload
     return head + "." + b64(hmac.new(key, head.encode(), HM[alg]).digest())

@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
-      matrix: {shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}
+      matrix: {shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,7 +40,8 @@ jobs:
           "$(go env GOPATH)/bin/nuclei" -version || true
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-      - run: python -m bench.kev_real /tmp/vulhub "$HOME/nuclei-templates" ${{ matrix.shard }} 12
+      - run: sudo apt-get install -y -qq nmap
+      - run: python -m bench.kev_real /tmp/vulhub "$HOME/nuclei-templates" ${{ matrix.shard }} 16
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "kev-real-${{ matrix.shard }}", path: bench-out/}

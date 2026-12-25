@@ -202,10 +202,11 @@ async def post_throttle(aud, client, res, label="anonymous", tries=12) -> list[F
 COMMON_PARAMS = ["action", "q", "search", "query", "s", "keyword", "id", "name", "page", "file", "path", "url", "redirect", "next", "return", "callback", "lang", "filter", "category", "cat", "sort", "type", "view", "template", "content", "message", "msg", "host", "domain", "ref", "src", "feed", "data", "code", "user", "order", "product", "item", "format", "to", "target"]
 
 
-async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
+async def guess_params(aud, client, res, cap_pages=40, cap_params=8) -> int:
     """Pages whose parameters are not written in any link or form (search boxes built in script, hidden handlers): try common names with a harmless marker.
     A name counts only if the page ANSWERS DIFFERENTLY with it (marker echoed, or a different page body than without) - then the normal probes are run on it.
-    Bounded: <= cap_pages pages x ~40 names, GET only, scope-throttled."""
+    All names go into ONE request first; only a page that reacts to it is asked name by name. Pages that differ only in a number are one page.
+    Bounded: <= cap_pages pages, GET only, scope-throttled."""
     added = 0
     pages = []
     seen = set()
@@ -217,7 +218,12 @@ async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
         if _c.UNSAFE_URL.search(k):
             continue
         seen.add(k)
+        shape = re.sub(r"\d+", "0", k)
+        if shape in seen and shape != k:
+            continue
+        seen.add(shape)
         pages.append(k)
+    pages.sort(key=lambda k: not re.search(r"(?i)search|find|preview|view|show|load|fetch|filter|list|report|export|download", k))
     for k in pages[:cap_pages]:
         have = set(res.params.get(k, ()))
         try:
@@ -225,6 +231,10 @@ async def guess_params(aud, client, res, cap_pages=14, cap_params=8) -> int:
             if base is None or base.status_code >= 500 or ("html" not in base.headers.get("content-type", "") and not base.text[:20].lstrip().startswith("<")):
                 continue
             found = 0
+            tags = {nm: "aeg" + secrets.token_hex(3) for nm in COMMON_PARAMS if nm not in have}
+            allr = await aud.get(k + "?" + "&".join(f"{a}={b}" for a, b in tags.items()), client=client)
+            if allr is not None and allr.status_code == base.status_code and abs(len(allr.content) - len(base.content)) <= 40 and not any(t in allr.text[:300_000] for t in tags.values()):
+                continue
             for nm in COMMON_PARAMS:
                 if nm in have or found >= cap_params:
                     continue
