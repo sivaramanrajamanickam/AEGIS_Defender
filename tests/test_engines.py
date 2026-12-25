@@ -1,0 +1,154 @@
+"""One small program in a careless and a careful copy, for the engines that read hints, change tokens and ask a shared cache."""
+import asyncio
+import json
+import re
+import threading
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+import pytest
+
+from aegis.modules import access, crawler, deep, probes, seedchecks, stateful, tokenlab, tokens, web
+from aegis.modules.auth import Account, AuthConfig
+from tests.test_crawl_auth import guard
+
+SECRET = "only-for-this-test"                                          # gitleaks:allow
+
+
+def answer(text, kind="text/html"):
+    return types.SimpleNamespace(text=text, content=text.encode(), status_code=200, headers={"content-type": kind}, is_redirect=False, url="http://t/x")
+
+
+class Shop(BaseHTTPRequestHandler):
+    weak = True
+    kept: dict = {}
+
+    def log_message(self, *a): pass
+
+    def send(self, code, body, kind="application/json", extra=()):
+        body = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(code)
+        for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))), *extra):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        p = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(p.query).items()}
+        if p.path == "/api":
+            do = q.get("action", "products")
+            if do == "products":
+                return self.send(200, {"data": ["lamp"]})
+            if do == "config" and self.weak:
+                return self.send(200, {"database": "shop", "host": "db1", "admin_email": "a@shop.test", "db_password": "Winter-2041x"})
+            return self.send(200, {"message": "Invalid action", "available_actions": ["products", "secrets", "config"]})
+        if p.path == "/logout":
+            to = q.get("redirect", "/")
+            return self.send(302, "", extra=[("Location", to if self.weak or re.fullmatch(r"/[\w/]*", to) else "/")])
+        if p.path == "/internal/status":
+            ip = self.headers.get("X-Forwarded-For", "127.0.0.1") if self.weak else "127.0.0.1"
+            return self.send(200, {"internal": "status of all services"}) if ip == "127.0.0.1" else self.send(403, {"error": "no"})
+        if p.path == "/":
+            return self.send(200, "<title>Lamp shop of the test</title><a href='/api'>API</a> <a href='/internal/status'>Status</a> <a href='/logout'>Log out</a>"
+                                  "<script>function f(){location.href='/preview#'+1}</script>", "text/html")
+        if p.path == "/preview":
+            return self.send(200, "<title>Preview</title><div id=a></div>", "text/html")
+        self.send(404, "none", "text/plain")
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        tok = self.headers.get("Authorization", "")[7:]
+        try:
+            head, claims, _ = access.decode_jwt(tok)
+            good = tokens.hs(head, tok.split(".")[1], SECRET.encode()) == tok
+        except Exception:  # noqa: BLE001
+            good, claims = False, {}
+        if not good:
+            return self.send(401, {"error": "sign in"})
+        self.send(200, {"ok": 1}) if self.weak or "orders:write" in claims.get("scope", "") else self.send(403, {"error": "scope"})
+
+
+@pytest.fixture(params=[True, False], ids=["careless", "careful"])
+def shop(request):
+    kind = type("S", (Shop,), {"weak": request.param})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), kind)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield request.param, f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_hints_log_out_and_internal_pages(shop):
+    weak, base = shop
+    w = asyncio.run(web.WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 20}, auth_cfg=AuthConfig([], write_approved=True, manifest={"disposable": True})).run())
+    got = {f.rule_id for f in w.findings if f.rule_id.startswith(("api:sensitive:", "probe:redirect:", "access:ip-spoof"))}
+    assert got == ({"api:sensitive:/api:action=config", "probe:redirect:/logout:redirect", "access:ip-spoof:/internal/status"} if weak else set())
+    assert base + "/preview" in w.crawl_res.pages                         # only a script opens it
+
+
+def test_changed_scope_is_noticed_on_an_api_without_any_page(shop):
+    weak, base = shop
+    tok = tokens.hs({"typ": "JWT", "alg": "HS256"}, tokens.enc({"sub": "u1", "iat": 1, "exp": 4102444800, "scope": "orders:write"}), SECRET.encode())
+    cfg = AuthConfig([Account("u1", bearer=tok)], write_approved=True, token_secret=SECRET, manifest={"disposable": True})
+    seeds = [{"method": "POST", "path": "/orders", "params": ["item"]}]
+    w = web.WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 3, "max_depth": 1, "max_seconds": 10, "seeds": seeds}, auth_cfg=cfg)
+    asyncio.run(w.run())
+    assert any(f.rule_id.startswith("jwt:scope-ignored") for f in w.findings) is weak
+    assert w._auth, "the token works for orders, so the account counts as signed in"
+
+
+def test_words_and_names_that_answers_offer():
+    assert seedchecks.offered_words('{"available_actions":["products","secrets"]}') == ["products", "secrets"]
+    assert seedchecks.offered_words("action must be one of: list, show or info") == ["list", "show", "info"]
+    assert deep.asked_names(answer("Missing url parameter")) == ["url"] and deep.asked_names(answer('{"error":"Missing parameter: id"}')) == ["id"]
+    assert deep.asked_names(answer("file parameter is required")) == ["file"] and deep.asked_names(answer("Welcome to our shop")) == []
+
+
+def test_pages_and_forms_that_only_scripts_know():
+    res = crawler.CrawlResult()
+    code = """const form = document.createElement('form'); form.method = 'POST'; form.action = '/filter';
+      const a = document.createElement('input'); a.name = 'sort'; form.appendChild(a); form.submit();
+      function go(){ location.href = '/preview#' + x; }"""
+    stateful.mine_scripts(res, "http://t", [("http://t/list", code)])
+    assert [(f["method"], f["action_url"], [x["name"] for x in f["inputs"]]) for f in res.forms] == [("post", "http://t/filter", ["sort"])]
+    assert "http://t/preview" in res.param_urls
+
+
+def test_only_internal_addresses_prove_a_fetch(monkeypatch):
+    class Sock:
+        def __init__(self, *a): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def connect(self, a): pass
+        def getsockname(self): return ("198.51.100.9", 1)
+    import socket
+    monkeypatch.setattr(socket, "socket", Sock)
+    assert probes._Listener.addresses() == ["127.0.0.1", "172.17.0.1"]
+
+
+def test_export_button_hands_out_numbered_records():
+    res = crawler.CrawlResult()
+    res.forms = [{"method": "get", "action_url": "http://t/export", "inputs": [{"name": "project_id", "type": "hidden", "value": "7"}, {"name": "format", "type": "select", "value": "", "options": ["json"]}]},
+                 {"method": "get", "action_url": "http://t/search", "inputs": [{"name": "q", "type": "text", "value": ""}]}]
+    (u, (path, num)), = access.form_links(res).items()
+    assert path == "/export" and num == "7" and "project_id=7" in unquote(u) and "format=json" in u
+
+
+def test_loose_and_small_keys():
+    assert tokenlab.cube_root(27 ** 3) == 27
+    cert = tokenlab.certificate(2 ** 1024 + 643, 65537)
+    assert cert[:1] == b"\x30"                                          # a DER sequence
+
+
+def test_a_site_that_does_not_answer_is_not_a_clean_site(capsys):
+    from aegis import cli
+    w = asyncio.run(web.WebAuditor(guard(), "http://127.0.0.1:9", "advanced").run())
+    assert [f.rule_id for f in w.findings] == ["coverage:unreachable"]
+    assert cli.unanswered([f.to_dict() for f in w.findings]) == 3 and "NOT ASSESSED" in capsys.readouterr().err and cli.unanswered([]) == 0
+
+
+def test_reports_never_share_one_file():
+    from aegis.cli import beside
+    assert beside("a.html", ".json") == "a.json" and beside("a", ".json") == "a.json" and beside("a", ".csv") != beside("a", ".json")

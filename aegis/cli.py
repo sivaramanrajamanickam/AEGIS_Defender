@@ -95,11 +95,24 @@ def cmd_scan(a):
                                crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl, "visitor": a.visitor_view, **({"repo": a.repo} if a.repo and a.profile != "passive" else {})}, auth_cfg=auth_cfg, zap_active=a.zap_active))
     out = a.out or f"aegis_{sid}.html"
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
-    open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
-    open(out.replace(".html", ".csv"), "w").write(report.csv_report(store, sid))
+    open(beside(out, ".json"), "w").write(report.json_report(store, sid))
+    open(beside(out, ".csv"), "w").write(report.csv_report(store, sid))
     fs = [f for f in store.findings(sid) if f["verification"] != "false_positive"]
     print(f"\nScan {sid} done: {len(fs)} findings. Report: {out} (+ .json .csv)")
-    return 0
+    return unanswered(fs)
+
+
+def unanswered(findings) -> int:
+    """0 when the site was tested. A site that never answered must not look like a site without faults."""
+    if not any(f["rule_id"] == "coverage:unreachable" for f in findings):
+        return 0
+    print("\nNOT ASSESSED: the address did not answer, so this is not a clean result. Check the address and that the site is running, then scan again.", file=sys.stderr)
+    return 3
+
+
+def beside(out: str, ext: str) -> str:
+    """report.html -> report.json; a name without .html gets the ending added, so that one report never overwrites the other."""
+    return (out[:-5] if out.lower().endswith(".html") else out) + ext
 
 
 def cmd_pentest(a):
@@ -134,9 +147,9 @@ def cmd_pentest(a):
     print(pentest.text(rows))
     out = a.out or f"aegis_pentest_{sid}.html"
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
-    open(out.replace(".html", ".json"), "w", encoding="utf-8").write(json.dumps({"stages": rows, **data}, indent=1))
+    open(beside(out, ".json"), "w", encoding="utf-8").write(json.dumps({"stages": rows, **data}, indent=1))
     print(f"\nReport: {out} (+ .json with the stages)")
-    return 0
+    return unanswered(data["findings"])
 
 
 def _accounts(specs):
@@ -289,8 +302,8 @@ def cmd_update(a):
 
 def _host_finish(store, sid, out):
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
-    open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
-    open(out.replace(".html", ".csv"), "w").write(report.csv_report(store, sid))
+    open(beside(out, ".json"), "w").write(report.json_report(store, sid))
+    open(beside(out, ".csv"), "w").write(report.csv_report(store, sid))
     fs = [f for f in store.findings(sid) if f["verification"] != "false_positive"]
     print(f"\nAudit {sid} done: {len(fs)} findings. Report: {out} (+ .json .csv)")
 

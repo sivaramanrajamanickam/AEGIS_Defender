@@ -60,7 +60,7 @@
 | SSRF | Yes (controlled mode, call-back on this computer) | Remote targets need an external call-back service. |
 | Hidden parameters | Partly | About 40 common names are asked in one request per page; a page that reacts is asked name by name. Unusual names are not found. |
 | Stored XSS, file upload | Yes, disposable targets only | A marker is saved and every page is read again, also as other users. |
-| WebSocket | No | Not built. |
+| WebSocket | Partly | Sign-in and origin of the connection are tested on addresses the site names; messages are not. |
 
 A clean result never proves a site has no access-control flaw.
 
@@ -74,3 +74,13 @@ A clean result never proves a site has no access-control flaw.
 - Linux distributions repair flaws without raising the version number. Such matches are marked `needs_manual`.
 - The Log4Shell call-back works only when the target can reach the computer that runs AEGIS (same machine). Elsewhere only the version check and the public tests apply.
 - Some public tests ask an outside call-back service (the one Nuclei uses). If the network blocks it, those tests stay silent and are not proof of safety.
+
+## Visitor view
+- One look proves little. Bad adverts are shown to some visitors, in some countries, at some hours. Repeat it and use `--remember`.
+- A script from another site is listed, not accused. AEGIS warns only when something happened (a redirect, a hidden layer, copied typing), when a file differs from its maker's original, or when a reputation service refuses the name.
+- It cannot see a visitor's own router, own DNS settings or infected computer. It compares DNS answers from its own place only.
+- Reputation comes from public filtering DNS services. New bad domains are missing there for hours or days, and "not listed" does not mean safe.
+- A stolen administrator account leaves no trace that a visitor can see until the pages change.
+
+## Pages that nothing links to
+Without the source code AEGIS finds only what is linked, named in scripts, described in an API document or offered by an error message. It does not guess hundreds of addresses. Give `--repo` and it reads the addresses from the source.

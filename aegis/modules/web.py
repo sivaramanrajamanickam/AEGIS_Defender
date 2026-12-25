@@ -229,6 +229,9 @@ class WebAuditor:
                     return self
             if self.home is None:
                 self.checks.append(CheckRecord("reachability", "recon", "error", "target unreachable"))
+                self.add(title="NOT ASSESSED: the address did not answer", category="coverage", severity="info", url=self.base + "/", rule_id="coverage:unreachable", confidence="high", verification=INFO,
+                         evidence="No connection could be made, so not one check ran. An empty list below says nothing about the safety of this site.",
+                         remediation="Check the address, the port and whether the site is running, then scan again.")
                 return self
             self.home_text = self.home.text[:600_000] if "html" in self.home.headers.get("content-type", "") or True else ""
             self.assets.append({"type": "http_service", "value": self.base, "status": self.home.status_code,

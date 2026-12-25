@@ -7,6 +7,12 @@ ORDER = [("lab", "AEGIS sample lab (weak copy)"), ("juice", "OWASP Juice Shop"),
          ("nua4", "Nua lab 4"), ("nua5", "Nua lab 5"), *((f"nua{i}-src", f"Nua lab {i}, with source code") for i in range(1, 6)), ("api-challenges", "OWASP API Vulnerabilities Challenges")]
 
 
+def version(key: str, recorded: str) -> str:
+    """A target of several containers: name the one that is the target, not its database."""
+    parts = [x.strip() for x in recorded.split(",")]
+    return next((x for x in parts if key.split("-")[0] in x.lower()), parts[0])[:60]
+
+
 def main():
     print("| Target | Found | Needs a person | Missed | Not tested | Commit | Run | Target version | Checklist |\n|---|---|---|---|---|---|---|---|---|")
     for key, name in ORDER:
@@ -17,7 +23,7 @@ def main():
         n = {s: st.count(s) for s in ("found", "manual_required", "missed", "not_tested")}
         total = len(st)
         print(f"| {name} | **{n['found']} of {total}** | {n['manual_required']} | {n['missed']} | {n['not_tested']} | `{p['aegis_commit'][:7]}` | [{p['run_id']}.{p['run_attempt']}](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/{p['run_id']}) "
-              f"| {p['target_version'].split(',')[0][:60]} | `{p['checklist_version']}` |")
+              f"| {version(key, p['target_version'])} | `{p['checklist_version']}` |")
 
 
 if __name__ == "__main__":

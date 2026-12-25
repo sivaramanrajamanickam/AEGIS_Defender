@@ -16,6 +16,8 @@ from ..models import Verification as V
 
 GUESS = ("/admin", "/internal", "/internal/admin", "/private", "/management", "/console")
 
+INSIDE = re.compile(r"(?i)/(intern|admin|private|manage|metrics|status|debug|actuator|local)")
+
 
 class Edge:
     def __init__(self, aud):
@@ -40,6 +42,7 @@ class Edge:
     async def blocked(self):
         a, base = self.aud, self.aud.base
         known = [u for u, i in (a.crawl_res.pages if a.crawl_res else {}).items() if i.get("status") in (401, 403)] + sorted(a.crawl_res.api_urls if a.crawl_res else [])
+        known += [u for u in (a.crawl_res.pages if a.crawl_res else {}) if INSIDE.search(urlparse(u).path)][:6]
         async with self.anon() as cl:
             rnd = await self.req(cl, f"{base}/aeg{secrets.token_hex(5)}")
             home = await self.req(cl, base + "/")
@@ -47,7 +50,7 @@ class Edge:
             for u in list(dict.fromkeys([k.split("?")[0] for k in known] + [base + g for g in GUESS]))[:20]:
                 p = urlparse(u).path
                 r = await self.req(cl, u)
-                if self.aud.host in ("127.0.0.1", "localhost", "::1") and access._body_ok(r) and re.search(r"(?i)intern|admin|private|manage|metrics|status|debug|actuator|local", p):
+                if self.aud.host in ("127.0.0.1", "localhost", "::1") and access._body_ok(r) and INSIDE.search(p):
                     for h in ("X-Forwarded-For", "X-Real-IP"):         # AEGIS runs on the same machine and is let in anyway: does a claimed outside address get refused?
                         r2 = await self.req(cl, u, headers={h: "203.0.113.7"})
                         again = await self.req(cl, u)
