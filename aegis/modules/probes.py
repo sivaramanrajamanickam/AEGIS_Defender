@@ -135,6 +135,11 @@ class _Listener:
         self.srv.server_close()
 
 
+def same_size(before, now) -> bool:
+    """Two answers to the same question, for two identities: the greeting may differ, a different page is much longer or shorter."""
+    return before is not None and abs(before - now) <= max(120, before * 0.06)
+
+
 async def run(aud, client, res, label="anonymous", cap=40) -> list[Finding]:
     out: list[Finding] = []
     local = aud.host in ("127.0.0.1", "localhost", "::1")
@@ -147,12 +152,15 @@ async def run(aud, client, res, label="anonymous", cap=40) -> list[Finding]:
 
 
 async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
+    done = aud.__dict__.setdefault("_probed", {})                     # (path, name) -> size of the ordinary answer when it was tested
     for url, name in targets(res, cap):
         canary = "aegis" + secrets.token_hex(3)
         try:
             base = await aud.get(url, client=client)
-            if base is None:
-                continue                      # a 5xx baseline is kept: many endpoints answer 500 to a dummy value, and the probes compare against that text
+            if base is None or same_size(done.get((urlparse(url).path, name)), len(base.text)):
+                continue                      # already tested as another identity that got the same page. A 5xx baseline is kept: many endpoints answer 500 to a dummy value, and the probes compare against that text
+            if base.status_code < 400 and not re.search(r"(?i)/(log-?in|sign-?in)", str(base.url)):
+                done[(urlparse(url).path, name)] = len(base.text)
             base_txt = base.text[:300_000]
             probe = canary + '"\'<' + canary[-3:] + ">"
             r = await aud.get(_with(url, name, probe), client=client)
@@ -327,6 +335,7 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
     aud.g.require_profile("advanced")
     from . import crawler
     from urllib.parse import urljoin
+    done = aud.__dict__.setdefault("_probed", {})
     n = 0
     seen = set()
     for f in res.forms:
@@ -337,8 +346,13 @@ async def run_forms(aud, client, res, label="anonymous", cap=14) -> tuple[list[F
         if key in seen or not fields or n >= cap:
             continue
         seen.add(key)
-        n += 1
         page = f.get("page") or key
+        shown = await aud.get(page, client=client)
+        if shown is not None and shown.status_code < 400:
+            if same_size(done.get(("form", key)), len(shown.text)):
+                continue                                              # another identity was shown the same form and it was tested then
+            done[("form", key)] = len(shown.text)
+        n += 1
         for fld in fields:
             try:
                 async def send(value):

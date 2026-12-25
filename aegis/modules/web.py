@@ -495,7 +495,16 @@ class WebAuditor:
                 guessed += await _sc.guess_params(self, cl, res)
             except Exception:  # noqa: BLE001 - parameter guessing is a bonus; failure is reported below
                 pass
-        for label, cl, res in sources:
+        from .stateful import privileged
+        seen_plain = False
+        people = []
+        for label, cl, res in sources:                                 # two ordinary accounts see the same pages: the second one is needed for access control, not for injection tests
+            k = label.replace("logged in as ", "")
+            plain = label != "anonymous" and not privileged(self, k, self._auth[k][0].account.username)
+            if not (plain and seen_plain):
+                people.append((label, cl, res))
+            seen_plain = seen_plain or plain
+        for label, cl, res in people:
             await self.keep_signed_in()
             fs = await probes.run(self, cl, res, label)
             self.findings += fs

@@ -38,6 +38,7 @@ SPRING_PARAM = re.compile(r"""@RequestParam(?:\([^)]*?["'](\w+)["'][^)]*\))?\s*(
 
 
 XML_NAME = re.compile(r"""\.(?:find|findall|findtext|iterfind|iter|xpath|getElementsByTagName|SelectNodes|SelectSingleNode)\(\s*["'](?:\.?/{0,2})([A-Za-z_][\w.\-]{0,30})["']""")
+LEFT = re.compile(r"(?i)\.(bak|backup|old|orig|save|swp|sql|sqlite3?|db|log|env|ini|ya?ml|json|zip|tar|t?gz|7z|csv|pem|key)$|~$|^\.env|^\.htpasswd$")
 PHP_XML = re.compile(r"\$(\w+)((?:->[A-Za-z_]\w{0,30})+)(?!\w*\()")
 
 
@@ -199,6 +200,11 @@ def routes(folder: str) -> list[dict]:
             out += _express(t, rel, mounts)
         else:
             out += _spring(t, rel)
+    if php:                                                       # everything in the published folder of a PHP site can be downloaded, also what was left there by accident
+        for f in sorted(dr.rglob("*")):
+            rel = "/" + str(f.relative_to(dr)).replace("\\", "/")
+            if LEFT.search(f.name) and f.is_file() and not f.is_symlink() and not SKIP_DIR.search(str(f.relative_to(dr).parent).replace("\\", "/") + "/") and len(out) < MAX_ROUTES:
+                out.append(_route("GET", rel, src="file in the published folder"))
     for path in proxied(root):
         out.append(_route("GET", path, src="web server settings"))
     seen, uniq = set(), []

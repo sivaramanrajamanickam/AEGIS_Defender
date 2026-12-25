@@ -44,6 +44,7 @@ DUMP = re.compile(r"(?i)-- (MySQL|MariaDB) dump|PostgreSQL database dump|CREATE 
 TRACE = re.compile(r"Traceback \(most recent call last\)|at [\w.$]+\([\w]+\.java:\d+\)|(?:Fatal|Parse) error</b>:|Whitelabel Error Page|Werkzeug Debugger")
 SETUP = set("database db_host db_name db_user dbname host hostname port php_version python_version server server_software document_root debug env environment admin_email config upload_path base_dir root_path extensions redis_url database_url smtp_host mail_host loaded_modules".split())
 SEARCH = re.compile(r"(?i)^(q|query|s|search|keyword|term|find|kw)$")
+PRIVATE = re.compile(r"(?i)/(my-?)?(drafts?|private|unpublished|confidential|hidden|inbox|messages?|invoices?|payslips?|medical|grades?|results?|preferences|api-?keys?)(/|$|\.)")
 LOGINISH = re.compile(r"(?i)/(log-?in|sign-?in|auth)([/._?]|$)")
 
 
@@ -684,6 +685,41 @@ class Deep(Stateful):
                 async with auth._new_client(verify=not (self.aud.auth_cfg and self.aud.auth_cfg.allow_invalid_tls)) as c:
                     await self.redirects(Address("GET", u.split("?")[0], {name: ""}, label="anonymous", client=c), name)
 
+    async def private_lists(self):
+        """An address that says 'drafts' or 'private' and carries a person's number. A visitor without login should get nothing there, whatever the number."""
+        from . import access
+        shapes: dict = {}
+        for _, _, res in self.sources:
+            for u in list(res.pages) + sorted(res.api_urls):
+                p = urlparse(u).path
+                if PRIVATE.search(p) and re.search(r"/\d+(/|$)", p) and not crawler.UNSAFE_URL.search(p):
+                    shapes.setdefault(re.sub(r"/\d+(?=/|$)", "/{id}", p, count=1), set()).add(re.search(r"/(\d+)(?=/|$)", p).group(1))
+            for t in res.path_templates:
+                p = urlparse(t).path
+                if PRIVATE.search(p):
+                    shapes.setdefault(p.replace("{}", "{id}"), set())
+        for shape, ids in list(shapes.items())[:6]:
+            shown, proof = [], ""
+            for i in list(dict.fromkeys([*sorted(ids)[:6], *map(str, range(1, 13))]))[:14]:
+                u = self.aud.base + shape.replace("{id}", i)
+                r = await self.req(self.aud.client, u)
+                if self.refused(r) or r.status_code >= 400 or has_password(r.text):
+                    continue
+                shown.append((i, re.sub(r"\s+", " ", re.sub(r"(?is)<(script|style|nav|header|footer)\b.*?</\1>|<[^>]+>|\d+", " ", r.text))))
+                for h in [h for h in crawler.parse_html(r.text[:600_000]).links if "?" in h][:12] if not proof else []:
+                    full = crawler.normalise(urljoin(u, h))
+                    if urlparse(full).netloc != urlparse(self.aud.base).netloc or crawler.UNSAFE_URL.search(full):
+                        continue
+                    bare = await self.req(self.aud.client, full.split("?")[0])
+                    if bare is not None and bare.status_code in (401, 403) and access._body_ok(await self.req(self.aud.client, full)):
+                        proof = urlparse(full).path
+                        break
+            if len({t for _, t in shown}) >= 2 and len(shown) >= 2:
+                self.add(f"access:private-list:{shape}", f"{shape} shows other people's private records to anyone", "high", self.aud.base + shape.replace("{id}", shown[0][0]),
+                         f"Without a login, {len(shown)} different numbers each opened a page of somebody's private records. " + (f"A link found there opened {proof}, which refuses visitors who come without that link." if proof else "The address itself calls them private."),
+                         "Anyone can read unpublished or private records by counting through the numbers.", "Ask for a login and compare the number in the address with the signed-in person. A key in a link must be random, not made from numbers.", ["CWE-639", "CWE-862"],
+                         CONF if proof else LIKELY, "high" if proof else "medium", cat="access-control")
+
     # ---------------------------------------------------------------- pages that give away too much
     @staticmethod
     def gives_away(r) -> str:
@@ -743,6 +779,7 @@ class Deep(Stateful):
         await self.sign_in()
         await self.path_parts()
         await self.plain_addresses()
+        await self.private_lists()
         names = 0
         for a, who in todo:
             await self.settle(a, who)

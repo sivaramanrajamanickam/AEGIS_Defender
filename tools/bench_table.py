@@ -4,12 +4,14 @@ from pathlib import Path
 
 ORDER = [("lab", "AEGIS sample lab (weak copy)"), ("juice", "OWASP Juice Shop"), ("crapi", "OWASP crAPI"), ("dvwa", "DVWA"), ("vampi", "VAmPI"), ("dvga", "DVGA"), ("webgoat", "WebGoat"), ("nodegoat", "NodeGoat"),
          ("wrongsecrets", "WrongSecrets"), ("faultline", "FaultLine, catalogue list (old rules)"), ("faultline-routes", "FaultLine, full address list"), ("nua1", "Nua lab 1"), ("nua2", "Nua lab 2"), ("nua3", "Nua lab 3"),
-         ("nua4", "Nua lab 4"), ("nua5", "Nua lab 5"), ("api-challenges", "OWASP API Vulnerabilities Challenges")]
+         ("nua4", "Nua lab 4"), ("nua5", "Nua lab 5"), *((f"nua{i}-src", f"Nua lab {i}, with source code") for i in range(1, 6)), ("api-challenges", "OWASP API Vulnerabilities Challenges")]
 
 
 def main():
     print("| Target | Found | Needs a person | Missed | Not tested | Commit | Run | Target version | Checklist |\n|---|---|---|---|---|---|---|---|---|")
     for key, name in ORDER:
+        if not (Path("bench/baseline") / f"{key}.json").exists():
+            continue                                                       # no stored run yet: no row, never a guessed number
         d = json.loads((Path("bench/baseline") / f"{key}.json").read_text(encoding="utf-8"))
         st, p = list((d.get("states") or {k: "found" if v else "missed" for k, v in d["found"].items()}).values()), d["provenance"]
         n = {s: st.count(s) for s in ("found", "manual_required", "missed", "not_tested")}
