@@ -192,3 +192,19 @@ def test_leak_check_finds_real_values_and_not_own_sentences():
     accounts = [Account("a", "a", "password"), Account("b", "b", "", bearer="tok-12345")]
     assert leaks(f("password input on an http:// page"), accounts) == []
     assert leaks(f("sent login=a&password=password"), accounts) == ["crawl.evidence"] == leaks(f("header tok-12345 seen"), accounts)
+
+
+def test_blind_sql_test_works_on_fast_and_slow_servers():
+    """SQLite can only compute, not wait: the same payload takes 1.2 s on a fast machine and 4 s on a slow one."""
+    import re as _re
+
+    def server(per_row, noise=0.0):
+        async def send(v):
+            if "RANDOMBLOB(1000" in v and per_row:
+                await asyncio.sleep(per_row * len(_re.findall(r"SELECT \d", v.split("FROM (", 1)[1])))
+            elif "RANDOMBLOB(1000" in v:
+                await asyncio.sleep(noise)
+        return send
+    assert asyncio.run(probes.timed_probe(server(0.24)))[0] == "sqli"
+    assert asyncio.run(probes.timed_probe(server(0.6)))[0] == "sqli"
+    assert asyncio.run(probes.timed_probe(server(0, noise=1.2))) is None          # slow, but not slower with more work: chance, not injection

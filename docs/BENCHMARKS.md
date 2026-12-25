@@ -34,30 +34,31 @@ Table made by `python tools/bench_table.py` from the stored results.
 | OWASP API Vulnerabilities Challenges | **50 of 116** | 10 | 4 | 52 | `de33be7` | [51777731853.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777731853) | avc source 58c13a2 | `a97071c7f54d` |
 
 The API list has 119 entries; three of them are secure APIs with nothing to find, so the table counts 116.
+"With source code" means that AEGIS was also given the program's files, as an owner can do. The two kinds of score are never mixed.
 
-Clean copy of the sample lab: 0 false alarms on 20 checks. Repaired copies of the API challenges: 0 false alarms, quiet on 58. A clean scan is not evidence that an application is secure.
+Clean copy of the sample lab: 0 false alarms on 20 checks. Repaired and secure copies of the API challenges: 0 false alarms. A clean scan is not evidence that an application is secure.
 
 Runtime, memory, recall per category, signed-in accounts and skipped checks of each run are in the `RESULT-JSON` line of its log and in the uploaded `bench-out/` files.
 
-### Changed against the previous release
-| Target | Before | Now |
-|---|---|---|
-| Nua labs 1 to 5 | 9, 7, 6, 13, 2 = 37 of 100 (run 50867371242.3, commit 6f48591) | 8, 8, 9, 14, 2 = 41 of 100, and 2 more need a person |
-| FaultLine, same address list | 42 of 60 (run 50867383502.2) | 53 of 60 |
-| API challenges | 14 of 119 (run 50867377497.2, 15 wired) | 50 of 119 |
-
-The lower Nua numbers seen earlier (4, 11 and 0 in labs 3, 4 and 5) belong to an interim run, 50862897026 attempt 1, commit d328a8e.
-Lab 1 went from 9 to 8 because "IDOR (draft posts)" is now counted as needing a person. NodeGoat (CSRF) and WrongSecrets (secret in page) were recounted the same way.
-Two FaultLine lists are shown because the old one, taken from the catalogue, leaves out pages a tester would have, such as the page where a saved comment is shown.
+### How far to trust these numbers
+- **AEGIS was improved while looking at these very targets.** The scores show what it can do on them. They are not an unbiased forecast for an unknown site; expect less there.
+- **The checklist was corrected on 25 December 2026.** Some rules had given a point for the wrong finding, for example "an admin page opens" for "comments can be deleted by others". Each item is now tied to the address of its own weakness. The older Nua numbers (37 and 41 of 100) were made with the looser rules, so they were a little too high, and they cannot be compared directly.
+- No lab address, answer or password is written into the scanner. What a lab's README hands to its testers (accounts, sample tokens, start addresses) is handed to AEGIS too.
+- phpMyAdmin and phpLiteAdmin are judged by the version they show, not by an attack.
+- For the firewall challenge, the information line "no firewall noticed" counts as found.
+- One run per score. FaultLine 050 was missed in one run and found in the next ones.
 
 ### Still missed
-- **FaultLine:** second-order SQL injection in app 004 (that app fails with an error in every run), and archive extraction in 026.
-- **Nua labs:** pages that nothing links to, flows of several steps (lab 5: create a project, then share it), double-encoded path filters, access to other people's orders created in a shop.
-- **API challenges, 52 not tested:** Firebase, gRPC, WebSocket, LLM and MCP servers, HTTP/2 and request smuggling, tests that would stop a service. Reasons per challenge are in the manifest.
+- **Nua labs without source code, 20 of 100.** Nearly all are addresses that no page, script or error message mentions:
+  lab 1 RSS import, static-file and admin-log reading, debug page, webhook, image proxy; lab 2 Tomcat upload, backup, download page; lab 3 two XML imports, YAML import, admin settings, debug API, admin logs, receipts, order deletion; lab 5 Struts, admin key file, comment deletion.
+  AEGIS does not guess hundreds of addresses. With the source code it finds all of them.
+- **FaultLine:** 004 (the app's own query fails in every run, so there is no difference to see) and 026 (archive extraction: AEGIS names it for a person to check). The older catalogue list also leaves out the pages where saved comments are shown.
+- **API challenges:** four need a person, because the proof would disturb other users or the finding may be intended: `auth-not-verified`, `proxy-path-bypass`, `proxy-request-smuggling`, `proxy-http2-authority-spoofing`.
+- **NodeGoat** (CSRF) and **WrongSecrets** (secret in page): one item each needs a person.
 
 ## How each suite is run
 - **FaultLine:** `python -m bench.faultline`. The apps link to nothing, so AEGIS is given addresses, methods and parameter names, never the kind of flaw. Not the official FaultLine scorer.
-- **Nua labs:** `nua-bench.yml`. Checklists come from the labs' README tables. Labs 1 and 3 get two ordinary users.
+- **Nua labs:** `nua-bench.yml`. Checklists come from the labs' README tables. Each lab runs twice, without and with its source code. Where a lab has a sign-up page, two ordinary users are made there.
 - **API challenges:** `api-challenges.yml`. Each challenge runs weak and repaired. All 119 are in the manifest.
 - **CISA list:** `kev-lab.yml`.
 
