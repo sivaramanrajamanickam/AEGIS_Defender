@@ -2,7 +2,6 @@ name: CISA list test server (every entry, plus real vulnerable software)
 # 1. every entry of the list on a simulated machine, vulnerable and repaired   2. real vulnerable programs from public containers, on 127.0.0.1 of this throw-away machine only
 on:
   workflow_dispatch:
-  push: {branches: [coverage-v2]}
 permissions:
   contents: read
 jobs:

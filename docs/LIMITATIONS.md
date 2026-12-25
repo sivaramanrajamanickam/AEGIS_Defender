@@ -20,7 +20,7 @@
 - The Windows collector and .bat files are verified on GitHub's Windows runner (host-live workflow), not on every Windows edition/locale.
 - **Crawler:** follows links in the HTML only (no JavaScript rendering), GET only, within page/depth/time limits that are printed in the report. Pages reachable only through forms, search boxes, JavaScript routing or a multi-step flow are not found. Links that look state-changing (logout, delete, cancel, pay) are deliberately not followed, so those pages are not assessed either.
 - **Signed-in testing:** needs working client-supplied accounts. One login attempt per account; a wrong password stops it and the report says "NOT performed". Access-control results compare what each account can fetch against what it was linked to: they are `likely`, and a human must confirm (a page may be shared on purpose). Two accounts are needed for any user-versus-user or user-versus-admin comparison. It does not submit forms, change data, test business logic, MFA flows, or CAPTCHA-protected logins.
-- **Input probes (advanced):** GET parameters only, one value each. Stored/blind XSS, blind SQL injection, POST bodies, JSON APIs and file uploads are not tested; use ZAP's active scan or a manual tester.
+- **Input probes (advanced):** GET parameters, POST forms and JSON fields get harmless marker values. Blind SQL injection, stored input (save, then look again), second-order effects, uploads and object decoders are tested only in the advanced profile, and anything that saves or uploads only with write approval on a target the manifest calls `"disposable": true`. Never use those on a live system.
 - **Browser pass (`--js-crawl`):** reads only. It does not log in by itself, fill forms, or click buttons; it follows links that JavaScript renders and records GET background calls. Pages that need user interaction (clicks, scrolling, typing) to appear are not found. Needs Edge/Chrome plus the Playwright helper; if missing the report says "NOT performed".
 - **ZAP signed in:** relies on the session cookie/header AEGIS obtained. Sites that rotate the session on every request, bind it to a browser fingerprint, or require MFA at each step may drop ZAP back to anonymous; check the ZAP detail line and the server's own logs. ZAP active mode is intrusive by nature and is never used unless explicitly approved.
 
@@ -58,6 +58,19 @@
 | GraphQL authorisation | Only for queries listed in the manifest | Listed queries are replayed per identity. |
 | DOM-XSS / reflected XSS runtime proof | Yes (advanced + JS crawl) | Marker payload executed in a real browser. |
 | SSRF | Yes (controlled mode, call-back on this computer) | Remote targets need an external call-back service. |
-| WebSocket, hidden-parameter discovery, stored XSS, file upload | No | Not built. |
+| Hidden parameters | Partly | About 40 common names are asked in one request per page; a page that reacts is asked name by name. Unusual names are not found. |
+| Stored XSS, file upload | Yes, disposable targets only | A marker is saved and every page is read again, also as other users. |
+| WebSocket | No | Not built. |
 
 A clean result never proves a site has no access-control flaw.
+
+
+## CISA known exploited vulnerabilities (KEV)
+- **The test server (`python -m bench.kev_lab`) is a simulation.** For every entry it builds the record of a computer that has the flaw and one that is repaired. The versions come from the same public data as the rules, so it proves that AEGIS recognises an entry when product and version are known. No attack runs and no real program is installed there.
+- **Real programs (`python -m bench.kev_real`)** exist only for the entries that have a public container; results are in `docs/KEV_REAL_SOFTWARE.md`. Most of the list is Windows, phones, routers and firewalls, for which no free copy exists.
+- A website or network scan sees only what a machine shows. For most entries AEGIS needs the computer audit (`aegis host`) or a software list (`aegis kev-check`).
+- 33 entries have no safe version in the public records. AEGIS names them and says a person must decide.
+- Products that hide their version are named with the entries to compare (`needs_manual`). That is a task, not a detection.
+- Linux distributions repair flaws without raising the version number. Such matches are marked `needs_manual`.
+- The Log4Shell call-back works only when the target can reach the computer that runs AEGIS (same machine). Elsewhere only the version check and the public tests apply.
+- Some public tests ask an outside call-back service (the one Nuclei uses). If the network blocks it, those tests stay silent and are not proof of safety.
