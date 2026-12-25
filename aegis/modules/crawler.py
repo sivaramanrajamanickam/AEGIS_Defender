@@ -48,11 +48,17 @@ INTERNAL_IP = re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\
 COMMENT_HINT = re.compile(r"(?i)(password|passwd|secret|api[_-]?key|token|credential|todo|fixme|hack|debug|internal|backdoor)")
 
 
+# A form that wipes or restores the whole application. It is taken out of the page while the page is read, so that no test can ever send it, whatever its approval.
+WIPES = re.compile(r"(?i)(reset|restore|re-?initiali[sz]e|re-?create|clear|erase|delete|truncate|drop|wipe|purge)[\s_-]*(the[\s_-]*|all[\s_-]*|whole[\s_-]*|to[\s_-]*)*(data-?base|db|lab|demo|everything|all\b|data\b|tables?|application|app\b|site\b|system|defaults?|factory|settings)"
+                   r"|(data-?base|db|lab|factory|demo)[\s_-]*(reset|wipe|restore)|confirm[\s_-]*(reset|wipe|erase)|uninstall|shut[\s_-]*down|\bwipe\b|factory")
+
+
 class _Parser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links, self.scripts, self.forms, self.comments, self.media = [], [], [], [], []
         self.title, self._in_title, self._form = "", False, None
+        self.wiping: list = []                                   # forms that wipe or restore the application: known, never sent
         self._field = None                                       # the <select> or <textarea> being read, so its first choice or its text becomes the value a browser would send
 
     def handle_starttag(self, tag, attrs):
@@ -76,7 +82,10 @@ class _Parser(HTMLParser):
             self._in_title = True
         elif tag == "form":
             self._form = {"action": a.get("action", ""), "method": (a.get("method") or "get").lower(), "inputs": [], "id": a.get("id", "")}
+            self._said = ""
             self.forms.append(self._form)
+        elif tag == "input" and self._form is not None and not a.get("name"):
+            self._said += " " + a.get("value", "")
         elif tag in ("input", "select", "textarea", "button") and self._form is not None and a.get("name"):
             self._form["inputs"].append({"name": a["name"], "type": (a.get("type") or tag).lower(), "value": a.get("value", ""),
                                          "autocomplete": a.get("autocomplete", "").lower(), **({"min": a["min"]} if a.get("min") else {})})
@@ -91,11 +100,23 @@ class _Parser(HTMLParser):
         if tag == "title":
             self._in_title = False
         elif tag == "form":
-            self._form = self._field = None
+            self._close_form()
         elif tag in ("select", "textarea"):
             self._field = None
 
+    def _close_form(self):
+        f = self._form
+        if f in self.forms and f["method"] == "post" and WIPES.search(" ".join([f["action"], f["id"], self._said] + [f"{x['name']} {x['value'][:80]}" for x in f["inputs"] if x["type"] in ("submit", "button", "hidden")])):
+            self.wiping.append(self.forms.pop(next(i for i, g in enumerate(self.forms) if g is f)))
+        self._form = self._field = None
+
+    def close(self):
+        super().close()
+        self._close_form()
+
     def handle_data(self, data):
+        if self._form is not None and self._field is None and len(self._said) < 400:
+            self._said += " " + data.strip()
         if self._in_title and len(self.title) < 200:
             self.title += data.strip()
         if self._field is not None and self._field["type"] == "textarea" and data.strip() and len(self._field["value"]) < 5000:
@@ -272,6 +293,8 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
         info["comments"] = [c.strip()[:160] for c in p.comments if COMMENT_HINT.search(c)][:3]
         for s in p.scripts:
             res.scripts.add(urljoin(url, s))
+        if p.wiping:
+            res.skipped["forms that reset or wipe the application (never sent)"] += len(p.wiping)
         for f in p.forms:
             f = dict(f)
             f["page"], f["action_url"] = url, normalise(urljoin(url, f["action"] or url))

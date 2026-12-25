@@ -259,6 +259,12 @@ IDOR_PATH = re.compile(r"(?i)order|invoice|account|user|profile|ticket|booking|r
 IDOR_PARAM = re.compile(r"(?i)^(id|[a-z_]*_id|uid|oid|ref|number|no|order|invoice|ticket|booking|tracking_id)$")
 
 
+def _people(page: str) -> set:
+    """E-mail addresses and telephone numbers that stand in the visible text of a page."""
+    t = re.sub(r"(?is)<(script|style|nav|footer|header)\b.*?</\1>|<[^>]+>", " ", page)
+    return {m.lower() for m in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", t)} | {re.sub(r"\D", "", m) for m in re.findall(r"(?<![\w-])\+\d[\d ()-]{7,16}\d(?!\w)", t)}
+
+
 async def idor_enumeration(aud, client, res, label="anonymous") -> list[Finding]:
     """Crawled links show an object-id parameter with several different values (order_tracking?id=ORD-1, ORD-2...) on a page about private-looking things:
     check that each value answers with different, real content for THIS session. That is only a reason for a human to check ownership: AEGIS cannot know whose record it is."""
@@ -280,6 +286,15 @@ async def idor_enumeration(aud, client, res, label="anonymous") -> list[Finding]
             r = await aud.get(f"{aud.base}{path}?{k}={v}", client=client)
             if r is not None and r.status_code == 200 and len(r.content) > 50 and not re.search(r"(?i)type=[\"']?password", r.text[:100_000]):
                 bodies[v] = r.text[:100_000]
+        if label == "anonymous" and len(bodies) >= 2:                 # no login at all, and each number shows another person: then nobody has to decide whose record it is
+            own = {v: _people(b) for v, b in bodies.items()}
+            common = set.intersection(*own.values())
+            who = [frozenset(p - common) for p in own.values() if p - common]
+            if len(who) >= 2 and len(set(who)) >= 2:
+                out.append(_mk(aud, f"{path}: anyone can read other people's personal data by counting through '{k}'", "high", aud.base + path, f"access:personal-walk:{path}:{k}",
+                               f"Without a login, {len(who)} values of '{k}' each showed the e-mail address or telephone number of a different person. The data is not stored.", conf="medium", ver=LIKELY, cwe=["CWE-639", "CWE-359"], cat="access-control",
+                               impact="Names, addresses and orders of all customers can be collected in minutes.", fix="Ask for a login, or for a second detail that only the customer knows (order number plus e-mail address), and slow down repeated requests."))
+                continue
         if len(bodies) >= 2 and len({b for b in bodies.values()}) >= 2:
             out.append(_mk(aud, f"{path}: different records are returned for different '{k}' values ({label} session) - check who may read them", "medium", aud.base + path, f"access:idor-enum:{path}:{k}",
                            f"{len(bodies)} different values of '{k}' ({', '.join(sorted(bodies)[:4])}) each returned a 200 page with different content. AEGIS cannot tell whose records they are.", conf="low", ver=V.NEEDS_MANUAL.value, cwe=["CWE-639"], cat="access-control",
