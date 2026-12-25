@@ -140,13 +140,18 @@ def _distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+# names that the companies themselves use beside their main one
+GENUINE = {"google-analytics.com", "googletagmanager.com", "googleapis.com", "googlesyndication.com", "googleadservices.com", "googleusercontent.com", "googlevideo.com", "youtube-nocookie.com", "facebook.net", "ssl-images-amazon.com", "media-amazon.com", "amazonaws.com",
+           "cdn-apple.com", "paypalobjects.com", "microsoftonline.com", "windows.net", "azureedge.net", "office365.com", "live.com", "whatsapp.net", "cloudflareinsights.com"}
+
+
 def imitates(host: str, own: tuple = ()) -> str:
     """Which known name this host pretends to be, or ''."""
     u = to_unicode(host.lower())
     reg = registered(u)
     word = reg.split(".")[0]
     good = {d for ds in BRANDS.values() for d in ds} | {registered(o) for o in own}
-    if reg in good:
+    if reg in good or reg in GENUINE:
         return ""
     for o in own:
         w = registered(o).split(".")[0]
@@ -158,6 +163,8 @@ def imitates(host: str, own: tuple = ()) -> str:
             return ds[0]
         if any(len(n) >= 6 and _distance(word, n) == 1 for n in names):
             return ds[0]
+        if any(tok != n and len(n) >= 5 and skeleton(tok) == skeleton(n) for tok in word.split("-")[:-1] + word.split("-")[1:] for n in names):
+            return ds[0]                                                  # paypa1-cdn.com
         joined = word.replace("-", "")
         for n in names:
             if len(n) >= 4 and re.search(rf"(^|[.\-]){re.escape(n)}($|[.\-])", u) or len(n) >= 6 and n in joined and EXTRA.fullmatch(joined.replace(n, "", 1)):

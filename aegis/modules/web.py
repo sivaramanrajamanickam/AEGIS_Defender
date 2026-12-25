@@ -272,6 +272,10 @@ class WebAuditor:
             if self.crawl_opts.get("enabled"):
                 steps.append(("web-services", "api", "advanced", self.check_services))
                 steps.append(("shared-cache", "access-control", "advanced", self.check_cache))
+            if self.crawl_opts.get("visitor"):
+                steps.append(("visitor-view", "visitor-safety", "active_safe", self.check_visitor))
+            else:
+                self.checks.append(CheckRecord("visitor-view", "visitor-safety", "skipped", "not asked for (--visitor-view): outside scripts and browser behaviour were NOT assessed"))
             if self.crawl_opts.get("js"):
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
             try:
@@ -448,6 +452,27 @@ class WebAuditor:
         fs, note = await services.run(self)
         self.findings += fs
         self.details["web-services"] = note
+
+    async def check_visitor(self):
+        """The page as a visitor meets it, outside scripts included. Reads only; asked for by the operator because the browser then also contacts the other sites that the page itself loads from."""
+        from .. import visitor
+        o = self.crawl_opts["visitor"] if isinstance(self.crawl_opts.get("visitor"), dict) else {}
+        pages = [u for u, i in (self.crawl_res.pages if self.crawl_res else {}).items() if i.get("status") == 200 and "html" in i.get("ctype", "")]
+        texts = self.crawl_res.texts if self.crawl_res else {}
+        pages.sort(key=lambda u: not re.search(r"(?i)type=[\"']?password|card[-_ ]?num|cvv", texts.get(u, "")))         # pages where people type secrets come first
+
+        async def fetch(u):
+            try:
+                r = await self.client.get(u, timeout=20)
+                return r.content if r.status_code == 200 else None
+            except httpx.HTTPError:
+                return None
+        r = await visitor.check(self.base + "/", pages[:5], online=o.get("online", True), old=o.get("old"), fetch=fetch, rules=o.get("rules", ""))
+        self.findings += r["findings"]
+        self.visitor_snapshot = r["snapshot"]
+        for p in r["parties"]:
+            self.assets.append({"type": "third_party", "value": p["host"], "loads": ", ".join(p["kinds"]), "scripts_without_lock": len(p["unlocked"]), "scripts_loaded_later": len(p["later"]), "hidden_frame": p["hidden_frame"], "source": "visitor view"})
+        self.details["visitor-view"] = f"{r['verdict']}; {len(r['parties'])} outside address(es) listed" + ("; " + "; ".join(r["notes"]) if r["notes"] else "")
 
     async def check_first_answer(self):
         from . import cachelab

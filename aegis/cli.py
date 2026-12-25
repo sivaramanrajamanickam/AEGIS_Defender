@@ -92,7 +92,7 @@ def cmd_scan(a):
     sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None,
                                max_parallel=a.parallel, enrich=not a.offline,
                                progress=lambda t, m: print(f"[{t}] {m}", flush=True),
-                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl, **({"repo": a.repo} if a.repo and a.profile != "passive" else {})}, auth_cfg=auth_cfg, zap_active=a.zap_active))
+                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl, "visitor": a.visitor_view, **({"repo": a.repo} if a.repo and a.profile != "passive" else {})}, auth_cfg=auth_cfg, zap_active=a.zap_active))
     out = a.out or f"aegis_{sid}.html"
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
     open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
@@ -181,6 +181,58 @@ def cmd_password_check(a):
     print(f"\n{sum(v.bad for v in got)} of {len(got)} should be changed. Passwords were not printed, stored or sent"
           + ("." if a.offline else "; the leak service only saw the first 5 characters of each fingerprint."))
     return 1 if any(v.bad for v in got) else 0
+
+
+def cmd_visitor_check(a):
+    """aegis visitor-check URL [--remember FILE]"""
+    import asyncio
+    import httpx
+    from . import visitor
+    if not a.i_am_authorised:
+        print("REFUSED: add --i-am-authorised to confirm that this site is yours or that its owner agreed.", file=sys.stderr); return 2
+    old = json.load(open(a.remember, encoding="utf-8")) if a.remember and os.path.exists(a.remember) else None
+
+    async def go():
+        async with httpx.AsyncClient(timeout=20) as c:
+            async def fetch(u):
+                try:
+                    r = await c.get(u)
+                    return r.content if r.status_code == 200 else None
+                except httpx.HTTPError:
+                    return None
+            return await visitor.check(a.url, a.page or [], online=not a.offline, old=old, fetch=fetch)
+    try:
+        r = asyncio.run(go())
+    except RuntimeError as e:
+        print(f"NOT TESTED: {e}", file=sys.stderr); return 2
+    print(f"{a.url}: {r['verdict']}")
+    for f in r["findings"]:
+        print(f"\n[{f.severity.upper()}] {f.title}  ({f.verification})\n  Seen: {f.evidence}\n  Do:   {f.remediation}")
+    print(f"\nOutside addresses this site loads from ({len(r['parties'])}). Being on this list is not a fault:")
+    for p in r["parties"]:
+        print(f"  {p['host']:40} {', '.join(p['kinds'])}" + (f"; {len(p['unlocked'])} script(s) without an integrity lock" if p["unlocked"] else "") + ("; hidden frame" if p["hidden_frame"] else ""))
+    for n in r["notes"]:
+        print("Note:", n)
+    print("Note: bad adverts are shown to some visitors only, so repeat this from time to time.")
+    if a.remember and r["worked"]:
+        json.dump(r["snapshot"], open(a.remember, "w", encoding="utf-8"), indent=1)
+        print(f"{'Compared with and updated' if old else 'First look saved in'} {a.remember}")
+    if a.out:
+        json.dump({**{k: v for k, v in r.items() if k != "findings"}, "findings": [f.__dict__ for f in r["findings"]]}, open(a.out, "w", encoding="utf-8"), indent=1, default=str)
+    return 2 if not r["worked"] else 1 if r["findings"] else 0
+
+
+def cmd_lint(a):
+    """aegis lint FILE... : API descriptions and proxy settings, read from disk"""
+    from . import lint
+    bad = 0
+    for p in a.files:
+        kind, probs = lint.check(p)
+        print(f"{p}: {kind or 'NOT TESTED: this kind of file is not known'}" + (f", {len(probs)} weak point(s)" if kind else ""))
+        bad += len(probs)
+        for rule, text, where in probs:
+            print(f"  - {text} [{rule}] at {where}")
+    return 1 if bad else 0
 
 
 def cmd_phishing_check(a):
@@ -327,6 +379,7 @@ def main(argv=None):
     s.add_argument("--verify-url", help="After login, this path/URL (e.g. /api/me) must answer 200 while signed in, or the login is NOT accepted"); s.add_argument("--verify-text", help="Text that the --verify-url answer must contain (e.g. the username)")
     s.add_argument("--allow-invalid-tls", action="store_true", help="Allow signed-in testing on a site whose certificate does not verify (test copies only)")
     s.add_argument("--user-selector", help="Browser login: CSS selector of the username box, e.g. '#credential'"); s.add_argument("--pass-selector", help="Browser login: CSS selector of the password box, e.g. '#password'"); s.add_argument("--submit-selector", help="Browser login: CSS selector of the login button (optional)")
+    s.add_argument("--visitor-view", action="store_true", help="Also open pages like an ordinary visitor and watch what outside scripts do. The browser then contacts every other site the page loads from")
     s.add_argument("--manifest", help="JSON file naming the identities, the seeded disposable test records and who owns them (see docs/LAB_AND_TESTING.md)")
     s.add_argument("--approve-write-tests", action="store_true", help="Allow POST/PUT/PATCH/DELETE test requests on the manifest's disposable records (needs advanced + approval)")
     s.set_defaults(f=cmd_scan)
@@ -354,6 +407,10 @@ def main(argv=None):
     pw = sp.add_parser("password-check", help="Check passwords against known leaks (only 5 characters of a fingerprint leave this computer) and for guessable habits")
     pw.add_argument("--file", help="Text file with one password per line, name,password lines, or a browser's CSV export. Without it: a hidden prompt"); pw.add_argument("--name", action="append", help="User, school or company name that must not be part of a password")
     pw.add_argument("--offline", action="store_true", help="Do not ask the leak service, only the built-in list and habits"); pw.set_defaults(f=cmd_password_check)
+    vc = sp.add_parser("visitor-check", help="Open a site like an ordinary visitor and watch what it does: redirects, hidden layers, stolen typing, outside scripts")
+    vc.add_argument("url"); vc.add_argument("--page", action="append", help="Another page of the site to visit (repeatable, up to 5)"); vc.add_argument("--remember", help="JSON file with the last look: created the first time, compared the next time")
+    vc.add_argument("--offline", action="store_true", help="Do not ask about reputation, DNS or original files"); vc.add_argument("--i-am-authorised", action="store_true"); vc.add_argument("--out"); vc.set_defaults(f=cmd_visitor_check)
+    li = sp.add_parser("lint", help="Read API descriptions (OpenAPI) and proxy settings (nginx, Traefik, Envoy, Caddy) and list weak points"); li.add_argument("files", nargs="+"); li.set_defaults(f=cmd_lint)
     ph = sp.add_parser("phishing-check", help="Judge a suspicious e-mail (.eml) or link without opening it, or find look-alike names of your domain")
     ph.add_argument("--email", action="append", help="Saved message (.eml)"); ph.add_argument("--url", action="append", help="Suspicious link, in quotes"); ph.add_argument("--domain", help="Your domain: which look-alike names exist?")
     ph.add_argument("--own", action="append", help="Your own domain, so imitations of it are recognised in --email and --url"); ph.add_argument("--out", help="Also write the results as JSON here"); ph.set_defaults(f=cmd_phishing_check)

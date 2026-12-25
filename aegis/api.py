@@ -73,6 +73,7 @@ class ScanReq(BaseModel):
     verify_url: str = ""
     verify_text: str = ""
     js_crawl: bool = False                  # also explore JavaScript-built pages with a headless browser (needs Playwright)
+    visitor_view: bool = False              # open pages like an ordinary visitor, outside scripts included
     manifest: dict | None = None            # controlled-testing manifest (identities, seeded test records, ownership)
     approve_write_tests: bool = False       # operator approves state-changing test requests on the manifest's disposable records
     zap_active: bool = False                # ZAP full active attack scan (advanced + approval only)
@@ -162,7 +163,7 @@ async def start(req: ScanReq):
     async def job():
         try:
             holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, enrich=not req.offline, progress=note,
-                                       crawl={"enabled": req.crawl, "max_pages": req.max_pages, "max_depth": req.max_depth, "js": req.js_crawl}, auth_cfg=auth_cfg, zap_active=req.zap_active)
+                                       crawl={"enabled": req.crawl, "max_pages": req.max_pages, "max_depth": req.max_depth, "js": req.js_crawl, "visitor": req.visitor_view}, auth_cfg=auth_cfg, zap_active=req.zap_active)
         except Exception as e:
             PROGRESS.setdefault(tid, []).append({"t": time.time(), "tool": "pipeline", "msg": f"FAILED: {e}"})
     task = asyncio.create_task(job())
