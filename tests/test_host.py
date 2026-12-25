@@ -19,7 +19,7 @@ WIN_WEAK = {
     "uac": {"enable_lua": 1, "consent_admin": 0},
     "credential_protection": {"wdigest": 1, "lm_compat": 1, "lsa_ppl": 0},
     "name_resolution": {"llmnr_policy": None, "netbios_enabled_adapters": ["Ethernet"]},
-    "local_users": [{"name": "Administrator", "enabled": True, "sid": "S-1-5-21-1-501", "password_required": True},
+    "local_users": [{"name": "Administrator", "enabled": True, "sid": "S-1-5-21-1-500", "password_required": True},
                     {"name": "Guest", "enabled": True, "sid": "S-1-5-21-1-501x", "password_required": False}],
     "local_admins": [{"name": "A"}, {"name": "B"}, {"name": "C"}],
     "updates": {"last_hotfix": "2025-01-01", "last_hotfix_id": "KB1", "pending": [{"title": "Cumulative", "severity": "Critical"}]},

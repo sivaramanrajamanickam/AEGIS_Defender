@@ -421,6 +421,14 @@ async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
                            impact="Source code, credentials or database content can be downloaded by anyone.",
                            remediation="Delete backup/old copies from the web root, deny these extensions at the web server, and rotate any secret they contained."))
 
+    neighbours = {}                                             # how each folder answers a name nobody would use: /users/<anything> often answers for every name
+    for d in {p.rsplit("/", 1)[0] + "/" for p in handler_paths} - {"/"}:
+        try:
+            r0 = await aud.get(base + d + "aeg-" + secrets.token_hex(4), client=client)
+            neighbours[d] = (r0.status_code, len(r0.content)) if r0 is not None else None
+        except Exception:  # noqa: BLE001 - without a neighbour the root answer is used
+            neighbours[d] = None
+
     async def chk_handler(path):
         async with sem:
             try:
@@ -431,7 +439,8 @@ async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
                 return
         if r is None or r.status_code in (401, 403, 404, 405, 501) or (r.status_code == soft[0] and r.status_code != 200 and abs(len(r.content) - soft[1]) < 200) or (r.status_code == 200 and soft[0] == 200 and abs(len(r.content) - soft[1]) < 30):
             return
-        if r.status_code >= 500:
+        nb = neighbours.get(path.rsplit("/", 1)[0] + "/")
+        if r.status_code >= 500 or (nb and nb[0] == r.status_code and abs(len(r.content) - nb[1]) < 40):
             return
         key = path.lstrip("/")
         names = HANDLER_HINTS.get(key) or HANDLER_HINTS.get(key.rsplit(".", 1)[0]) or HANDLER_HINTS.get(key.split("/")[-1], [])

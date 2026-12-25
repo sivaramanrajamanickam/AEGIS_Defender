@@ -620,6 +620,15 @@ class WebAuditor:
 
     async def check_https_redirect(self):
         if not self.base.startswith("https"):
+            try:                                              # the address was given as http://, but the site may send everybody on to https
+                self.g.check_url(self.base + "/")
+                async with httpx.AsyncClient(timeout=10, follow_redirects=False) as c:
+                    r = await c.get(self.base + "/")
+                if r.is_redirect and r.headers.get("location", "").lower().startswith("https://"):
+                    self.details["https-redirect"] = "every visitor is sent on to https; start AEGIS with the https:// address to have the certificate checked"
+                    return
+            except httpx.HTTPError:
+                pass
             self.add(title="Site served over plain HTTP (no HTTPS)", category="tls", severity="high", url=self.base + "/",
                      evidence=f"{self.base} responded without TLS.", confidence="high", verification=CONF, cwe=["CWE-319"],
                      rule_id="tls:no-https", remediation="Deploy a TLS certificate (Let's Encrypt is free) and redirect all HTTP to HTTPS.",

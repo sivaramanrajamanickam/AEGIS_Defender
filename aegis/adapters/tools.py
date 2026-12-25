@@ -7,6 +7,7 @@ import re
 from defusedxml import ElementTree as ET   # tool output is untrusted: block XXE/entity bombs
 from urllib.parse import urlparse
 
+from .. import kev
 from ..models import Finding, Verification, Confidence
 from .base import Adapter
 
@@ -110,6 +111,7 @@ class NucleiKev(Nuclei):
 
 class Nmap(Adapter):
     id, kind, timeout, min_profile = "nmap", "domain", 600, "active_safe"
+    SCRIPTS = "banner,ssl-heartbleed,smb-vuln-ms17-010,smb-os-discovery"               # nmap's own read-only checks for two flaws on CISA's list, and the greeting of each service
     ports = ""                                                      # limit to some ports (used by the test server)
     categories = ["network-ports"]
     RISKY = {21: "FTP", 23: "Telnet", 25: "SMTP", 111: "RPC", 135: "MSRPC", 139: "NetBIOS", 445: "SMB",
@@ -118,7 +120,8 @@ class Nmap(Adapter):
              27017: "MongoDB", 5984: "CouchDB", 2049: "NFS"}
 
     def command(self, target, outfile, rps, profile):
-        return ["nmap", "-sV", *(["-p", self.ports] if self.ports else ["--top-ports", "1000"]), "-T3", "--max-rate", str(max(10, int(rps * 20))),
+        return ["nmap", "-sV", *(["-p", self.ports] if self.ports else ["--top-ports", "1000"]),
+                *(["--script", self.SCRIPTS] if profile == "advanced" else []), "-T3", "--max-rate", str(max(10, int(rps * 20))),
                 "-oX", outfile, "-Pn", target]
 
     def parse(self, raw, target, file_text):
@@ -128,6 +131,17 @@ class Nmap(Adapter):
         root = ET.fromstring(file_text)
         for h in root.findall("host"):
             addr = (h.find("address").get("addr") if h.find("address") is not None else target)
+            for s in h.findall("ports/port/script") + h.findall("hostscript/script"):
+                txt = s.get("output", "")
+                ids = list(dict.fromkeys(re.findall(r"CVE-\d{4}-\d{4,7}", txt)))
+                if re.search(r"State: (?:LIKELY )?VULNERABLE", txt) and ids:
+                    findings.append(Finding(title=f"Known exploited flaw confirmed on the network service ({ids[0]})", category="known-vulnerability", severity="critical", asset=target, url=addr, source="nmap", rule_id=f"nmap:{s.get('id')}",
+                                            cve=ids, evidence=f"nmap's read-only check '{s.get('id')}' answers: VULNERABLE", confidence="high", verification=Verification.CONFIRMED.value, cwe=["CWE-1395"],
+                                            impact="This flaw is on CISA's list: attackers use it.", remediation="\n".join(kev.advice(c) for c in ids if c in kev.pack()["cves"]) or "Install the maker's update for this service."))
+            for s in h.findall("hostscript/script"):
+                smb = re.search(r"Samba \d+(?:\.\d+)+", s.get("output", "")) if s.get("id") == "smb-os-discovery" else None
+                if smb:
+                    assets.append({"type": "port", "value": f"{addr}:445/tcp", "service": "smb", "version": smb.group(0)})
             for p in h.findall("ports/port"):
                 st = p.find("state")
                 if st is None or st.get("state") != "open":
@@ -136,6 +150,7 @@ class Nmap(Adapter):
                 svc = p.find("service")
                 name = svc.get("name", "") if svc is not None else ""
                 ver = " ".join(filter(None, [svc.get("product"), svc.get("version"), svc.get("extrainfo")])) if svc is not None else ""
+                ver = (ver + " " + " ".join(s.get("output", "")[:120] for s in p.findall("script") if s.get("id") == "banner")).strip()
                 assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver})
                 if port in self.RISKY:
                     findings.append(Finding(

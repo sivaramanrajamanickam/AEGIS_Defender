@@ -3,6 +3,7 @@
 Safety: every container listens on 127.0.0.1 only, one at a time, on a throw-away GitHub machine; nothing here may be pointed at another computer.
 Each entry can be found in two ways, counted separately:
   test      AEGIS' known-exploited tests (nuclei) or its own checks got the tell-tale answer from the running program
+  named     AEGIS names the program and lists the entry, but the program hides its version: a person has to compare it (counted apart, never as found)
   version   AEGIS read the version the program shows and it is on the affected list
 Control: the same tests run against a plain, healthy web server and must stay silent.
 
@@ -103,7 +104,7 @@ def entry_pages(d: str, port: int) -> list[dict]:
 
 
 async def look(cve: str, ports: list[int], folder: str = "", scan: bool = True) -> dict:
-    row = {"test": False, "version": False, "advice": "", "notes": []}
+    row = {"test": False, "version": False, "named": False, "advice": "", "notes": []}
     kinds = {p: answers(p) for p in ports}
     for port, kind in kinds.items():
         if not kind:
@@ -115,10 +116,12 @@ async def look(cve: str, ports: list[int], folder: str = "", scan: bool = True) 
             row["notes"].append(f"{port}: {r.status} {r.detail[:80]}")
         if any(cve in f.cve or cve.lower() in f.rule_id.lower() for f in r.findings):
             row["test"] = True
-        if scan and kind == "tcp" and not row["test"]:                # not a website: read the greeting of the service
+        if scan and kind in ("tcp", "https") and not row["test"]:     # read the greeting and the encryption of the service
             nm = Nmap()
             nm.ports, nm.timeout = str(port), 120
             r = await nm.run("127.0.0.1", rps=20, profile="advanced")
+            if any(cve in f.cve for f in r.findings):
+                row["test"] = True
             if r.status != "ok":
                 row["notes"].append(f"{port}: nmap {r.status} {r.detail[:60]}")
             hit = next((f for f in intel.kev_stack_findings(r.assets, [], [], "127.0.0.1") if cve in f.cve and f.rule_id.startswith("kev-version")), None)
@@ -134,6 +137,7 @@ async def look(cve: str, ports: list[int], folder: str = "", scan: bool = True) 
                 fs = intel.kev_stack_findings(wa.assets, wa.findings, [], "127.0.0.1")
                 if any(cve in f.cve for f in wa.findings if f.source.startswith("aegis-") and not f.rule_id.startswith("kev-version")):
                     row["test"] = True
+                row["named"] = row["named"] or any(cve in f.cve and f.verification == "needs_manual" for f in fs)
                 hit = next((f for f in fs if cve in f.cve and f.rule_id.startswith("kev-version")), None)
                 if hit:
                     row["version"], row["advice"] = True, next((x for x in hit.remediation.splitlines() if x.startswith(cve)), "")
@@ -163,10 +167,10 @@ async def one(cve: str, c: dict) -> dict:
         for wait in (10, 60):                                      # large Java programs need a while after the first answer
             await asyncio.sleep(wait)
             new = await look(cve, ports, c["dir"], scan=not row.get("version"))
-            row = {**new, "version": new["version"] or row.get("version", False), "advice": new["advice"] or row.get("advice", "")}
+            row = {**new, "version": new["version"] or row.get("version", False), "named": new["named"] or row.get("named", False), "advice": new["advice"] or row.get("advice", "")}
             if row["test"]:
                 break
-        return {"state": "found" if row["test"] or row["version"] else "missed", **row, "test_kind": c["kind"] or "none exists"}
+        return {"state": "found" if row["test"] or row["version"] else "needs_person" if row.get("named") else "missed", **row, "test_kind": c["kind"] or "none exists"}
     finally:
         sh(*dc, "down", "-v", "--remove-orphans", "--rmi", "all", cwd=c["dir"], timeout=200)
         print(f"  [{cve}: {time.time() - t0:.0f}s]", flush=True)
@@ -214,7 +218,7 @@ def merge(folder: str) -> int:
         alarms = d["control"] if d["control"] is not None else alarms
     n = lambda k: sum(1 for r in rows.values() if r.get(k))         # noqa: E731
     st = lambda s: sum(1 for r in rows.values() if r["state"] == s)      # noqa: E731
-    line = (f"{st('found')} of {len(rows)} real vulnerable programs recognised ({n('test')} by a real test, {n('version')} by the version they show), {st('missed')} missed, {st('not_tested')} could not be started. "
+    line = (f"{st('found')} of {len(rows)} real vulnerable programs recognised ({n('test')} by a real test, {n('version')} by the version they show), {st('needs_person')} named with a list for a person to check (the program hides its version), {st('missed')} missed, {st('not_tested')} could not be started. "
             f"Healthy web server: {'silent' if alarms == [] else alarms}.")
     md = ["# CISA entries tested on real vulnerable software", "", line, "", "`" + provenance.line(prov) + "`" if prov else "", "", "| Entry | Flaw | Result | How | What to do |", "|---|---|---|---|---|"]
     for c, r in sorted(rows.items()):

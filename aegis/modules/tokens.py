@@ -30,7 +30,7 @@ def enc(d) -> str:
 
 
 # keys that products or their example files ship with; whoever knows the key can write themselves an administrator's session
-SHIPPED_KEYS = ["\x02\x01thisismyscretkey\x01\x02\\e\\y\\y\\h", "\x02\x01thisismyscretkey\x01\x02\\\\e\\\\y\\\\y\\\\h", "CHANGE_ME_TO_A_COMPLEX_RANDOM_SECRET", "thisISaSECRET_1234", "YOUR_OWN_RANDOM_GENERATED_SECRET_KEY", "TEST_NON_DEV_SECRET",
+SHIPPED_KEYS = ["\x02\x01thisismyscretkey\x01\x02\\e\\y\\y\\h", "\x02\x01thisismyscretkey\x01\x02\\\\e\\\\y\\\\y\\\\h", "CHANGE_ME_TO_A_COMPLEX_RANDOM_SECRET", "thisISaSECRET_1234", "YOUR_OWN_RANDOM_GENERATED_SECRET_KEY", "TEST_NON_DEV_SECRET",  # gitleaks:allow - publicly known default keys, used to warn about them
                 "temporary_key", "secret_key", "SECRET_KEY", "super-secret-key", "super secret key", "supersecretkey", "your-secret-key", "your_secret_key", "changethis", "CHANGEME", "dev-secret-key", "flask-secret", "my-secret-key"]
 
 

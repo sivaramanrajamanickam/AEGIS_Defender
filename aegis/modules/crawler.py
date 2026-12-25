@@ -38,7 +38,7 @@ LOGIN_HINT = re.compile(r"(?i)(log ?in|sign ?in|password)")
 
 ERROR_SIGNS = [
     (re.compile(r"Traceback \(most recent call last\)"), "Python stack trace"),
-    (re.compile(r"(?i)\bat [\w.$]+\([\w]+\.java:\d+\)"), "Java stack trace"),
+    (re.compile(r"(?i)(?:\b|\\t)at [\w.$/]+\(\w+\.java:\d+\)"), "Java stack trace"),
     (re.compile(r"(?i)(Warning|Fatal error|Parse error|Notice): .{3,120} in (/|[A-Z]:\\)[^\s]+ on line \d+"), "PHP error with file path"),
     (re.compile(r"(?i)You have an error in your SQL syntax|SQLSTATE\[|ORA-\d{5}|Unclosed quotation mark|PG::\w+Error|sqlite3\.OperationalError|syntax error at or near"), "database error text"),
     (re.compile(r"(?i)Server Error in '/' Application|System\.\w+Exception:|ASP\.NET is configured to show verbose"), "ASP.NET error page"),
@@ -294,6 +294,8 @@ async def fetch_seed_pages(aud, client, res, seeds):
         url = aud.base.rstrip("/") + re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(sd.get("path", "")))
         try:
             r = await aud.get(url, client=client)
+            if r is not None and re.search(r"json|xml|text/plain", r.headers.get("content-type", "")):
+                res.texts.setdefault(url, r.text[:60_000])               # an API answer: read for error text and secrets, not for links
             if r is None or "html" not in r.headers.get("content-type", ""):
                 continue
             p = parse_html(r.text[:600_000])

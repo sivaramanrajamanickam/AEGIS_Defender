@@ -99,6 +99,20 @@ def kev_stack_findings(assets, findings, kev: list[dict], asset: str, recent_day
                     f.verification, f.confidence = Verification.NEEDS_MANUAL.value, "low"
                     f.evidence += " The page also names a Linux distribution: these often repair flaws without raising the version number, so check the installed package before acting."
             out += fs
+    from . import identify
+    for f in identify.erlang_ssh(texts, asset):
+        out.append(f)
+    for _, _, vendor, product, name in identify.NAMED:
+        if any(name + identify.HIDDEN in t for t in texts):
+            versioned.add(name.lower())
+            res = {c: kevmod.UNKNOWN for c in kevmod.match(vendor, product, None)}
+            for f in kevmod._finding(asset, asset, name, "", res, "aegis-intel", (vendor, product)):
+                f.rule_id, f.severity, f.category = f"kev-unversioned:{vendor}-{product}", "medium", "known-vulnerability"
+                f.title = f"{name} is in use and hides its version: compare it with {len(res)} actively exploited flaw{'s' if len(res) != 1 else ''}"
+                f.cve, f.kev = sorted(res, reverse=True), True
+                f.remediation = f"Look up the version in the product's own About or status page and compare it with this list, newest first:\n" + "\n".join(kevmod.advice(c, vendor, product) for c in f.cve[:40])
+                out.append(f)
+                break
     cutoff = (dt.date.today() - dt.timedelta(days=recent_days)).isoformat()
     for token, seen in tech_tokens(assets, findings).items():
         names = ALIASES[token]

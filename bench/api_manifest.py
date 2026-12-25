@@ -58,11 +58,11 @@ MANIFEST = {
     "ssrf-oast": wired(r"ssrf:probe", G("/import", "url"), P("/import", "url")),
     # HTTP configuration
     "cors-weak-origin-validation": wired(r"cors:(reflect|null|suffix|prefix|wildcard)", *[G(f"/cors/{x}") for x in ("wildcard", "reflection", "null-origin", "suffix-match", "prefix-match", "wildcard-credentials")]),
-    "http-misconfigurations": wired(r"cors:|^cookie:|hdr:clickjacking|csp", *[G(x) for x in ("/cookies/no-expiration", "/cookies/not-httponly", "/cookies/samesite-none", "/cookies/unsecure", "/headers/cors-wildcard", "/headers/csp-frame-ancestors", "/http-method-override")]),
+    "http-misconfigurations": wired(r"cors:|^cookie:", *[G(x) for x in ("/cookies/no-expiration", "/cookies/not-httponly", "/cookies/samesite-none", "/cookies/unsecure", "/headers/cors-wildcard", "/headers/csp-frame-ancestors", "/http-method-override")]),
     "http-trace-track-enabled": wired(r"methods:trace"),
     "http-weak-security-headers": wired(r"hdr:(csp-unsafe-inline|referrer-policy-unsafe|hsts-short|permissions-policy-missing):/(csp-unsafe-inline|hsts-short-max-age|permissions-policy-missing|referrer-policy-unsafe-url)",
                                         *[G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")]),
-    "verbose-errors-version-disclosure": wired(r"generator|stack|verbose|version|trace", G("/users"), G("/users/abc")),
+    "verbose-errors-version-disclosure": wired(r"generator|crawl:error|disc:", G("/users"), G("/users/abc")),
     "graphql-misconfigurations": wired(r"graphql:"),
     "apollo": wired(r"graphql:"),
     # proxies
@@ -71,7 +71,7 @@ MANIFEST = {
     "proxy-client-ip-spoofing": wired(r"access:ip-spoof", G("/internal/admin")),
     "proxy-host-header-injection": wired(r"host:reflected", P("/password-reset", "email")),
     "proxy-cors-misconfiguration": wired(r"cors:(reflect|null)", G("/api/account")),
-    "proxy-info-disclosure": wired(r"verbose|stack|exposed:|dirlist", G("/error"), G("/actuator/health"), G("/static/")),
+    "proxy-info-disclosure": wired(r"verbose|stack|crawl:error|exposed:(?!security)|dirlist", G("/error"), G("/actuator/health"), G("/static/")),
     "proxy-open-ssrf": wired(r"ssrf:probe", G("/fetch", "url")),
     "proxy-security-headers": wired(r"hdr:(clickjacking|x-content-type-options|referrer-policy)|disc:", G("/")),
     "proxy-cache-deception": wired(r"cache:deception", G("/account"), **VICTIM),

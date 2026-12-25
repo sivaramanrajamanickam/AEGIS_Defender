@@ -131,6 +131,26 @@ class Edge:
                                  "Do not build pages from forwarding headers, or make them part of the cache key.", ["CWE-349", "CWE-444"])
                         break
 
+    async def alias(self):
+        """nginx 'location /files' with 'alias /data/files/' (one slash missing) serves the folder ABOVE as /files../ - nginx itself says so by sending a visitor from /files.. to /files../"""
+        res, base, seen = self.aud.crawl_res, self.aud.base, set()
+        if not res:
+            return
+        async with self.anon() as cl:
+            for u in sorted(set(res.pages) | set(res.scripts) | set(res.api_urls)):
+                p = urlparse(u)
+                top = p.path.split("/")[1] if p.path.count("/") > 1 else ""
+                if not top or top in seen or p.netloc != urlparse(base).netloc or len(seen) >= 10 or not re.fullmatch(r"[\w-]+", top):
+                    continue
+                seen.add(top)
+                r = await self.req(cl, f"{base}/{top}..")
+                if r is None or r.status_code != 301 or not r.headers.get("location", "").endswith(f"/{top}../"):
+                    continue
+                r2 = await self.req(cl, f"{base}/{top}.{secrets.token_hex(3)}")
+                if r2 is not None and r2.status_code == 404:
+                    self.add(f"probe:traversal:nginx-alias:/{top}", f"/{top}../ opens the folder above the public one (nginx alias mistake)", "high", f"{base}/{top}../",
+                             f"The server treats /{top}.. as a real folder and sends the visitor on to /{top}../; a made-up name next to it is refused. AEGIS opened no file there.", "Files next to the public folder (source code, settings, backups) can be downloaded.",
+                             f"In nginx write 'location /{top}/ {{ alias .../; }}' with a slash at the end of both.", ["CWE-22"])
 
     async def versions(self):
         """The API description names one version; do older or internal copies of the same address still answer?"""
@@ -164,7 +184,7 @@ async def run(aud) -> tuple[list[Finding], str]:
     cfg = aud.auth_cfg
     writes = bool(cfg and cfg.write_approved and (cfg.manifest or {}).get("disposable") is True)
     e, notes = Edge(aud), []
-    for name, co in (("blocked pages", e.blocked), ("API versions", e.versions), ("cache deception", e.deception), ("host header", lambda: e.host(writes))):
+    for name, co in (("blocked pages", e.blocked), ("API versions", e.versions), ("nginx alias", e.alias), ("cache deception", e.deception), ("host header", lambda: e.host(writes))):
         try:
             await co()
         except Exception as x:  # noqa: BLE001 - shown to the reader
