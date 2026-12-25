@@ -25,7 +25,7 @@ from . import auth, crawler
 from .probes import EXTERNAL, PASSWD, SQL_ERR, _Listener
 from .stateful import CONF, LIKELY, SKIP_FIELD, TEXTY, Stateful, _name_of, privileged
 
-BUDGET, SECONDS, MAX_ADDRESSES = 2600, 420, 70
+BUDGET, SECONDS, MAX_ADDRESSES = 3600, 540, 70
 NO_WORD = re.compile(r"(?i)delete|remove|destroy|reset|drop|wipe|purge|truncate|logout|clear|uninstall|shutdown|ban|disable")
 URLISH = re.compile(r"(?i)(^|_|-)(url|uri|link|src|source|dest|site|feed|image|img|fetch|callback|host|domain|webhook|endpoint|proxy|avatar|logo|remote)s?\d*($|_|-)|(url|uri)\d*$")
 GOISH = re.compile(r"(?i)^(u|go|jump|out|back|ru|r_url|url|uri|next|redirect\w*|return\w*|goto|dest|destination|continue|target|to|redir|callback|forward|link|ref|referer|referrer)$")
@@ -717,7 +717,7 @@ class Deep(Stateful):
                     break
 
     async def sign_out(self):
-        """The log-out address often takes a next page. Tested last, with a visit of its own, so that no other test loses its session."""
+        """The log-out address often takes a next page. Tested with a visit of its own that is not signed in, so that no other test loses its session."""
         todo: dict = {}
         for _, _, res in self.sources:
             for u, names in res.logout_params.items():
@@ -849,6 +849,7 @@ class Deep(Stateful):
     async def go(self):
         todo = self.addresses()
         await self.sign_in()
+        await self.sign_out()
         await self.path_parts()
         await self.plain_addresses()
         await self.private_lists()
@@ -872,7 +873,6 @@ class Deep(Stateful):
                 if not fixed and (TEMPLATEISH.search(n) or a.kinds.get(n) == "textarea" or len(a.options) > 0):
                     await self.template(a, n)
                 await self.sql(a, n)
-        await self.sign_out()
         return len(todo), names
 
 

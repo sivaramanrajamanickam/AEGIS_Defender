@@ -272,6 +272,9 @@ def main(kind, base):
     stamp = provenance.Stamp(kind, expect)
     t0 = time.time()
     wa = asyncio.run(WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 40, "max_depth": 3, "max_seconds": 150, "js": True, **({"repo": repo} if repo else {})}, auth_cfg=cfg).run())
+    if any(f.rule_id == "coverage:unreachable" for f in wa.findings):
+        print(f"NOT TESTED: {base} did not answer. No score is written: a target that is down is not a target with misses.")
+        return 1
     print(f"\n===== AEGIS vs {kind} ({base}) - {time.time() - t0:.0f}s, {len(wa.findings)} findings =====")
     print("\nCHECKS RUN:")
     for c in wa.checks:

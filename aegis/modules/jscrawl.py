@@ -47,11 +47,12 @@ async def _launch(pw, headless: bool = True, extra: tuple = ()):
 async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = None, headers: dict | None = None,
                        label="anonymous", max_pages=40, max_seconds=240, storage: dict | None = None) -> dict:
     """Extend `res` in place with what a browser sees. Returns stats."""
+    from .auth import _is_login_like
     ok, why = available()
     if not ok:
         raise RuntimeError(why)
     g, host = aud.g, urlparse(aud.base).hostname
-    stats = {"rendered": 0, "new_pages": 0, "api_calls": set(), "blocked_writes": 0, "blocked_out_of_scope": 0, "blocked_unsafe": 0}
+    stats = {"rendered": 0, "new_pages": 0, "api_calls": set(), "blocked_writes": 0, "blocked_out_of_scope": 0, "blocked_unsafe": 0, "signed_out": 0}
     t0 = time.monotonic()
     async with async_playwright() as pw:
         browser = await _launch(pw)
@@ -104,6 +105,11 @@ async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = Non
             except Exception:
                 continue
             stats["rendered"] += 1
+            if label != "anonymous" and url in res.texts and _is_login_like(html) and not _is_login_like(res.texts[url]):
+                stats["signed_out"] += 1                              # the site showed the sign-in page instead: keep what was read before
+                if stats["signed_out"] >= 3:
+                    break
+                continue
             res.texts[url] = html[:600_000]
             info = res.pages.setdefault(url, {"depth": 9, "ctype": "text/html", "size": 0, "cache": ""})
             if info.get("status") in (0, None) and resp is not None:
@@ -140,4 +146,6 @@ async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = Non
 
 
 def crawler_ua() -> str:
-    return "AEGIS-Assessment/0.1 (authorised security assessment; headless browser)"
+    """The same name as every other request of AEGIS: some sites end a session that suddenly comes from another browser."""
+    from .auth import UA
+    return UA

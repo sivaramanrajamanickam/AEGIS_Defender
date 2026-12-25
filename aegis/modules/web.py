@@ -367,7 +367,8 @@ class WebAuditor:
         except Exception as e:
             return f" | JavaScript crawl NOT performed: {type(e).__name__}: {str(e)[:160]}"
         return (f" | browser pass: {st['rendered']} pages rendered, {st['new_pages']} extra pages found, {len(st['api_calls'])} background API calls seen; "
-                f"blocked {st['blocked_writes']} write requests, {st['blocked_out_of_scope']} out-of-scope, {st['blocked_unsafe']} logout/delete-style navigations")
+                f"blocked {st['blocked_writes']} write requests, {st['blocked_out_of_scope']} out-of-scope, {st['blocked_unsafe']} logout/delete-style navigations"
+                + ("; the site showed the browser its sign-in page, so the signed-in part was NOT explored with the browser" if st.get("signed_out") else ""))
 
     def _crawl_assets(self, res, label):
         self.assets.append({"type": "crawl_summary", "value": label, "pages": len(res.pages), "forms": len(res.forms), "limit": res.limit_hit,

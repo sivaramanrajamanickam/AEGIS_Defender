@@ -78,7 +78,7 @@ async def one(app, gt_apps, apps_dir, mode="catalogue"):
         wa = WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 40, "js": True, "seeds": seeds}, auth_cfg=cfg)
         await asyncio.wait_for(wa.run(), 280)
         fs = wa.findings
-        err = ""
+        err = "the app did not answer" if any(f.rule_id == "coverage:unreachable" for f in fs) else ""
     except Exception as e:  # noqa: BLE001 - recorded, never hidden
         fs, err = [], f"{type(e).__name__}: {e}"
     ep = [v.get("endpoint", "") for v in app["vuln_locations"]]

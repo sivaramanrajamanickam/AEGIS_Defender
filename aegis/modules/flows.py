@@ -156,7 +156,9 @@ class Flows(Stateful):
         ctype = r.headers.get("content-type", "")
         fresh = url not in res.pages
         res.pages.setdefault(url, {"status": r.status_code, "depth": 9, "ctype": ctype.split(";")[0], "title": "", "size": len(r.content), "hash": "", "cache": r.headers.get("cache-control", "")})
-        res.texts[url] = r.text[:600_000 if "html" in ctype else 60_000]
+        from .auth import _is_login_like
+        if not (not fresh and label != "anonymous" and "html" in ctype and _is_login_like(r.text) and not _is_login_like(res.texts.get(url, ""))):      # signed out in between: keep the real page
+            res.texts[url] = r.text[:600_000 if "html" in ctype else 60_000]
         for u in (url,):
             p = urlparse(u)
             if p.query:
