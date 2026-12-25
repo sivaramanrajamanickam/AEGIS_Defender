@@ -226,7 +226,8 @@ class WebAuditor:
             self.home_text = self.home.text[:600_000] if "html" in self.home.headers.get("content-type", "") or True else ""
             self.assets.append({"type": "http_service", "value": self.base, "status": self.home.status_code,
                                 "server": self.home.headers.get("server", ""), "tech": self._tech()})
-            steps = [
+            disposable = bool(self.auth_cfg and self.auth_cfg.write_approved and (self.auth_cfg.manifest or {}).get("disposable") is True)
+            steps = ([("cache-first-answer", "access-control", "advanced", self.check_first_answer)] if disposable and self.crawl_opts.get("seeds") else []) + [      # must come before anything else asks for these pages
                 ("headers", "security-headers", "passive", self.check_headers),
                 ("disclosure", "info-disclosure", "passive", self.check_disclosure),
                 ("cookies", "cookies", "passive", self.check_cookies),
@@ -261,11 +262,13 @@ class WebAuditor:
             steps.append(("known-products", "cve-detection", "advanced", self.check_products))
             steps.append(("library-flaws", "cve-detection", "advanced", self.check_knownflaws))
             steps.append(("proxy-cache", "access-control", "advanced", self.check_edge))
+            if self.crawl_opts.get("enabled"):
+                steps.append(("shared-cache", "access-control", "advanced", self.check_cache))
             if self.crawl_opts.get("js"):
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
             try:
                 for cid, cat, prof, fn in steps:
-                    if self._auth and cid in ("multi-step", "param-probes", "stateful", "every-mode", "library-flaws", "proxy-cache", "runtime-xss"):
+                    if self._auth and cid in ("multi-step", "param-probes", "stateful", "every-mode", "library-flaws", "proxy-cache", "shared-cache", "runtime-xss"):
                         await self.keep_signed_in()
                     await self._run_check(cid, cat, prof, fn)
                 await self._finish_auth()
@@ -425,6 +428,18 @@ class WebAuditor:
         fs, note = await edge.run(self)
         self.findings += fs
         self.details["proxy-cache"] = note
+
+    async def check_cache(self):
+        from . import cachelab
+        fs, note = await cachelab.run(self)
+        self.findings += fs
+        self.details["shared-cache"] = note
+
+    async def check_first_answer(self):
+        from . import cachelab
+        fs, note = await cachelab.first(self, self.crawl_opts.get("seeds"))
+        self.findings += fs
+        self.details["cache-first-answer"] = note
 
     async def check_flows(self):
         from . import flows

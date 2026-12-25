@@ -127,6 +127,7 @@ def key_forms(n: int, e: int) -> list[bytes]:
 
 async def public_keys(aud) -> list[bytes]:
     out: list[bytes] = []
+    aud._rsa_public = []                                     # (modulus, exponent) of the RSA keys found, for tokenlab
     urls = [aud.base + p for p in KEY_PAGES]
     for u in urls:
         r = await aud.get(u)
@@ -153,7 +154,9 @@ async def public_keys(aud) -> list[bytes]:
         for k in (d.get("keys") or []) if isinstance(d, dict) else []:
             try:
                 if k.get("kty") == "RSA":
-                    out += key_forms(int.from_bytes(access._b64(k["n"]), "big"), int.from_bytes(access._b64(k["e"]), "big"))
+                    num = int.from_bytes(access._b64(k["n"]), "big"), int.from_bytes(access._b64(k["e"]), "big")
+                    aud._rsa_public.append(num)
+                    out += key_forms(*num)
             except (KeyError, ValueError, AttributeError):
                 continue
     return list(dict.fromkeys(out))[:12]
@@ -217,6 +220,18 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
     def ok(r):
         return r is not None and (access._body_ok(r) or r.status_code == 204)
 
+    from . import tokenlab
+    secret, disposable = aud.auth_cfg.token_secret, aud.auth_cfg.write_approved and (aud.auth_cfg.manifest or {}).get("disposable") is True
+    first: list[Finding] = []
+    if jwt and secret and disposable:
+        async def post(url, tok, body):
+            async with auth._new_client({"Authorization": "Bearer " + tok} if tok else {}, verify=not aud.auth_cfg.allow_invalid_tls) as c:
+                try:
+                    return await aud.get(url, client=c, method="POST", json=body, max_redirects=0)
+                except ScopeError:
+                    return None
+        first = await tokenlab.scope_test(aud, label, token, secret, post)
+
     vu = aud.auth_cfg.verify_url
     cand = [vu if vu.startswith("http") else aud.base + "/" + vu.lstrip("/")] if vu else []
     apis = sorted((u for u in res.api_urls if "/socket.io" not in u), key=lambda u: not re.search(r"/(rest|api|identity|workshop|v\d|me|account|profile|user)\b", urlparse(u).path))
@@ -232,8 +247,13 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
         if ok(await call(url, "")) or ok(await call(url, nonsense)):
             open_to_all = open_to_all or url
             continue                                         # not reachable with the token, or it does not need one: nothing can be judged here
+        first += [tokenlab.finding(aud, "foreign-accepted", label, url, "The operator supplied a token that the login provider issued for another service; this address answered normally to it, while it refuses a missing and a nonsense token.")
+                  for t in aud.auth_cfg.foreign_tokens[:3] if t and ok(await call(url, t))][:1]
+        if not jwt and token.count(".") == 4:
+            fs, note = await tokenlab.encrypted(aud, label, url, token, call, ok)
+            return first + fs, note
         if not jwt:
-            return [], "the token is asked for, but it is not a JWT: nothing to forge"
+            return first, "the token is asked for, but it is not a JWT: nothing to forge"
         tests = [("not-verified", "with a damaged signature", damaged)] + variants(token, await public_keys(aud))
         hits: dict = {}
         for rule, how, tok in tests:
@@ -248,5 +268,13 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
                        impact="Anyone can make a login token for any user, including administrators.",
                        remediation="Check every token with one fixed, expected algorithm and a key that is chosen on the server, never by the token. Use a long random secret or an RSA/EC key, and update the JWT library.")
                for r, how in hits.items()]
-        return out, f"{len(tests)} forged copies sent to {urlparse(url).path or '/'}, " + (f"ACCEPTED: {', '.join(hits)}" if hits else "all refused (good)")
+        more = ""
+        if "not-verified" not in hits:                       # otherwise everything is accepted and the deeper tests prove nothing
+            for co in (tokenlab.run(aud, label, url, token, call, ok), *([tokenlab.signed_changes(aud, label, url, token, call, ok, secret)] if secret else [])):
+                fs, note = await co
+                out += fs
+                more += "; " + note
+        return first + out, f"{len(tests)} forged copies sent to {urlparse(url).path or '/'}, " + (f"ACCEPTED: {', '.join(hits)}" if hits else "all refused (good)") + more
+    if first:
+        return first, "permission test done; no address that clearly needs the token was found by GET, so forgeries were not tested"
     return open_door(aud, label, open_to_all) if open_to_all else [], "no address that clearly needs the token was found: test inconclusive"

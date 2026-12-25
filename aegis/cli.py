@@ -69,6 +69,7 @@ def cmd_scan(a):
             accts.append(Account(label, user, pw, ck))
         auth_cfg = AuthConfig(accts, a.login_url or "", a.login_mode, user_selector=a.user_selector or "", pass_selector=a.pass_selector or "", submit_selector=a.submit_selector or "")
         auth_cfg.allow_invalid_tls, auth_cfg.verify_url, auth_cfg.verify_text = a.allow_invalid_tls, a.verify_url or "", a.verify_text or ""
+        auth_cfg.token_secret, auth_cfg.foreign_tokens = os.environ.get("AEGIS_TOKEN_SECRET", ""), os.environ.get("AEGIS_FOREIGN_TOKENS", "").split()      # optional extra token tests; environment only, like the passwords
         if bool(auth_cfg.user_selector) != bool(auth_cfg.pass_selector):
             print("REFUSED: give BOTH --user-selector and --pass-selector, or neither.", file=sys.stderr); return 2
         if a.manifest:
@@ -322,7 +323,7 @@ def main(argv=None):
     s.add_argument("--js-crawl", action="store_true", help="Also explore JavaScript-built pages with a headless browser (needs: pip install playwright)")
     s.add_argument("--zap-active", action="store_true", help="ZAP full ACTIVE scan (attacks forms/parameters; needs --profile advanced --approve-advanced; use on a test copy)")
     s.add_argument("--accounts-authorised", action="store_true", help="Confirm the client supplied these accounts for testing")
-    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json", "browser", "manual"], default="form")
+    s.add_argument("--login-url", help="Login page (or JSON login endpoint with --login-mode json)"); s.add_argument("--login-mode", choices=["form", "json", "oauth", "browser", "manual"], default="form")
     s.add_argument("--verify-url", help="After login, this path/URL (e.g. /api/me) must answer 200 while signed in, or the login is NOT accepted"); s.add_argument("--verify-text", help="Text that the --verify-url answer must contain (e.g. the username)")
     s.add_argument("--allow-invalid-tls", action="store_true", help="Allow signed-in testing on a site whose certificate does not verify (test copies only)")
     s.add_argument("--user-selector", help="Browser login: CSS selector of the username box, e.g. '#credential'"); s.add_argument("--pass-selector", help="Browser login: CSS selector of the password box, e.g. '#password'"); s.add_argument("--submit-selector", help="Browser login: CSS selector of the login button (optional)")
@@ -359,7 +360,7 @@ def main(argv=None):
     pt = sp.add_parser("pentest", help="Staged penetration test of a THROW-AWAY copy on this computer or a private test network, phase by phase")
     pt.add_argument("url"); pt.add_argument("--authorised-by", required=True); pt.add_argument("--statement", required=True); pt.add_argument("--throwaway", action="store_true", help="Confirm that this is a disposable copy")
     pt.add_argument("--account", action="append", metavar="LABEL:USERNAME", help="Test account; two ordinary ones allow user-against-user tests. Password from env AEGIS_PASS_<LABEL> or a prompt")
-    pt.add_argument("--login-url"); pt.add_argument("--login-mode", choices=["form", "json", "browser"], default="form"); pt.add_argument("--repo", help="Source code of the application: finds addresses that nothing links to")
+    pt.add_argument("--login-url"); pt.add_argument("--login-mode", choices=["form", "json", "oauth", "browser"], default="form"); pt.add_argument("--repo", help="Source code of the application: finds addresses that nothing links to")
     pt.add_argument("--js-crawl", action="store_true"); pt.add_argument("--tools", help="Extra scanners, comma separated"); pt.add_argument("--offline", action="store_true"); pt.add_argument("--max-rps", type=float, default=15); pt.add_argument("--out")
     pt.set_defaults(f=cmd_pentest)
     lb = sp.add_parser("lab", help="Run the sample vulnerable school app (SAMPLE data, local only) for practice and for checking AEGIS")

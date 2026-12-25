@@ -27,10 +27,7 @@ def manual(reason):
 
 
 VICTIM = {"bearer": ["victim-secret-token"]}
-CACHE = "the cache tricks AEGIS knows are: private page kept for strangers, and an unkeyed host header; this variant needs another test"
-RELAY = "needs real tokens from another service of the same login provider"
 FIRE = "AEGIS has no Firebase tests yet"
-CLAIM = "needs a validly signed token with changed claims, so the signing key or a second token from the server"
 
 MANIFEST = {
     # access control and authentication
@@ -78,7 +75,7 @@ MANIFEST = {
     "proxy-template-injection": no("the template language of this proxy cannot do sums, so AEGIS' harmless 'does 3 x 13 become 39' question has no effect"),
     "proxy-rate-limit-bypass": no("AEGIS tests for a missing limit, not for one that a header can reset"),
     "proxy-http2-authority-spoofing": no("AEGIS speaks HTTP/1.1 only"),
-    "proxy-request-smuggling": no("needs malformed raw requests that can disturb other visitors; not built, on purpose, until there is a safe way"),
+    "proxy-request-smuggling": wired(r"smuggling:", G("/")),
     "proxy-waf-bypass": no("compares filter behaviour, which AEGIS does not do"),
     "proxy-config-static-analysis": manual("sample configuration files, not a running server"),
     "proxy-tls-misconfiguration": wired(r"tls:(accepts|legacy|weak)", scheme="https"),
@@ -94,8 +91,20 @@ MANIFEST = {
     "cache-poisoning-unkeyed-header": wired(r"cache:poisoning", G("/")),
     "cache-poisoning-unkeyed-input-impact": wired(r"cache:poisoning", G("/page"), G("/go"), G("/api/context")),
     "cache-sensitive-data-exposure": wired(r"auth:cache-control|cache:", G("/dashboard")),
-    **{f"cache-{x}": no(CACHE) for x in ("conditional-validators", "control-directive-validation", "cpdos-header-oversize", "cpdos-meta-character", "cpdos-method-override", "freshness-heuristic", "key-explosion-dos", "poisoning-fat-get",
-                                         "poisoning-key-collision", "poisoning-parameter-cloaking", "poisoning-request-smuggling", "poisoning-url-parser-discrepancy", "stale-directive-bypass", "vary-misconfiguration")},
+    "cache-conditional-validators": wired(r"cache:validator", G("/resource")),
+    "cache-control-directive-validation": wired(r"cache:conflict", G("/report")),
+    "cache-cpdos-header-oversize": wired(r"cache:broken-for-all:header-size", G("/")),
+    "cache-cpdos-meta-character": wired(r"cache:broken-for-all:character", G("/", "name")),
+    "cache-cpdos-method-override": wired(r"cache:broken-for-all:method", G("/")),
+    "cache-freshness-heuristic": wired(r"cache:error-kept", G("/transient")),
+    "cache-key-explosion-dos": wired(r"cache:endless", G("/search", "q")),
+    "cache-poisoning-fat-get": wired(r"cache:poisoning:body", G("/search", "q")),
+    "cache-poisoning-key-collision": wired(r"cache:poisoning:address", G("/account"), G("/static/main.js")),
+    "cache-poisoning-parameter-cloaking": wired(r"cache:poisoning:hidden-value", G("/greet", "id")),
+    "cache-poisoning-request-smuggling": wired(r"smuggling:proved", G("/static/app.js"), G("/go", "to")),
+    "cache-poisoning-url-parser-discrepancy": wired(r"cache:poisoning:address", G("/home"), G("/static/app.js")),
+    "cache-stale-directive-bypass": wired(r"cache:stale-ignored", G("/")),
+    "cache-vary-misconfiguration": wired(r"cache:vary", G("/home")),
     # login tokens
     "jwt-alg-none-bypass": jwt(r"jwt:none-accepted"),
     "jwt-null-signature": jwt(r"jwt:null-signature"),
@@ -109,20 +118,30 @@ MANIFEST = {
     "jwt-kid-command-injection": jwt(r"jwt:kid-command"),
     "jwt-hmac-confusion": jwt(r"jwt:key-confusion"),
     "jwt-hmac-confusion-key-formats": jwt(r"jwt:key-confusion"),
-    "jwt-hmac-confusion-jwks": no("its token must first be fetched with OAuth client credentials, which AEGIS cannot do"),
     "jwt-long-lifetime": jwt(r"jwt:long-life"),
     "jwt-missing-expiry": jwt(r"jwt:no-exp"),
-    "jwt-weak-rsa-key": no("AEGIS does not try to factor small RSA keys"),
-    "jwt-kid-ldap-injection": no("key names are tested against files, databases and commands, not directory services"),
-    "jwt-jku-header-injection": no("needs a key server that the target can reach; AEGIS runs without one by default"),
-    "jwt-jwks-issuer-injection": no("needs a key server that the target can reach"),
-    "jwt-x5c-x5u-header-injection": no("AEGIS does not make certificates"),
-    "jwt-rsa-pkcs1-forgery": no("signature forgery for small public exponents is not built"),
-    "jwt-signature-malleability": no("AEGIS does not compare different spellings of one signature"),
-    "jwt-jws-json-serialization": no("AEGIS sends compact tokens only"),
-    "jwt-jwe-invalid-curve": no("encrypted tokens are not supported"),
-    **{f"jwt-{x}": no(CLAIM) for x in ("claim-oversized-value", "claim-removal", "claim-special-chars", "claim-type-confusion", "timestamp-tampering", "scope-not-validated")},
-    **{f"jwt-{x}": manual(RELAY) for x in ("apple-token-relay", "cross-service-relay", "facebook-token-relay", "google-token-relay", "microsoft-token-relay", "issuer-confusion", "issuer-not-validated")},
+    "jwt-hmac-confusion-jwks": wired(r"jwt:key-confusion", G("/me"), oauth=("/oauth/token", "challenge-client", "challenge-client-secret")),        # the client the README hands out
+    "jwt-weak-rsa-key": jwt(r"jwt:weak-rsa-key"),
+    "jwt-kid-ldap-injection": jwt(r"jwt:kid-ldap"),
+    "jwt-jku-header-injection": jwt(r"jwt:jku-injection"),
+    "jwt-jwks-issuer-injection": jwt(r"jwt:issuer-injection"),
+    "jwt-x5c-x5u-header-injection": jwt(r"jwt:x5[cu]-injection"),
+    "jwt-rsa-pkcs1-forgery": jwt(r"jwt:low-exponent"),
+    "jwt-signature-malleability": jwt(r"jwt:(malleable|short-signature)", G("/es256"), G("/hs256")),
+    "jwt-jws-json-serialization": jwt(r"jwt:json-form", G("/me"), G("/admin")),
+    "jwt-jwe-invalid-curve": jwt(r"jwt:jwe-", G("/me")),
+    # `secret` is the signing secret the README hands out: these flaws can only be seen by someone who can sign a changed token
+    "jwt-claim-oversized-value": jwt(r"jwt:claim-crash", G("/checkout"), secret="s3cr3t-dev-key"),          # gitleaks:allow - printed in the challenge's own README
+    "jwt-claim-special-chars": jwt(r"jwt:claim-crash", G("/search"), secret="s3cr3t-dev-key"),              # gitleaks:allow
+    "jwt-claim-type-confusion": jwt(r"jwt:claim-crash", G("/profile"), secret="s3cr3t-dev-key"),            # gitleaks:allow
+    "jwt-timestamp-tampering": jwt(r"jwt:expired-accepted", G("/session"), secret="s3cr3t-dev-key"),        # gitleaks:allow
+    "jwt-claim-removal": jwt(r"jwt:claim-removal", secret="claim-removal-dev-key"),                         # gitleaks:allow
+    "jwt-scope-not-validated": jwt(r"jwt:scope-ignored", P("/orders", "item"), secret="scope-dev-key"),     # gitleaks:allow
+    # `foreign` is a token of another service of the same login provider, which each challenge can print
+    **{f"jwt-{x}-token-relay": wired(r"jwt:foreign-accepted", G("/"), bearer=["jwt-victim-app"], foreign="jwt-attacker-app") for x in ("apple", "facebook", "google", "microsoft")},
+    "jwt-cross-service-relay": wired(r"jwt:foreign-accepted", G("/"), bearer=["jwt-service-b"], foreign="jwt-service-a"),
+    "jwt-issuer-not-validated": jwt(r"jwt:foreign-accepted", foreign="other-issuer-jwt"),
+    "jwt-issuer-confusion": wired(r"jwt:not-verified", G("/"), bearer=["jwt-issuer-b"]),
     # other services
     **{f"firebase-{x}": no(FIRE) for x in ("auth-config", "firestore-rules", "functions-exposure", "hosting-misconfiguration", "remote-config-exposure", "rtdb-rules", "storage-rules")},
     "grpc-misconfigurations": no("AEGIS does not speak gRPC"),

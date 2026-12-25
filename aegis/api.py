@@ -120,8 +120,8 @@ async def start(req: ScanReq):
             raise HTTPException(400, "Confirm that the client supplied these test accounts for this assessment (accounts_authorised).")
         if req.profile == "passive":
             raise HTTPException(400, "Signed-in testing needs profile active_safe or advanced.")
-        if req.login_mode not in ("form", "json", "browser", "manual"):
-            raise HTTPException(400, "login_mode must be 'form', 'json', 'browser' or 'manual'")
+        if req.login_mode not in ("form", "json", "oauth", "browser", "manual"):
+            raise HTTPException(400, "login_mode must be 'form', 'json', 'oauth', 'browser' or 'manual'")
         from .modules.auth import Account, AuthConfig
         auth_cfg = AuthConfig([Account(a.label.strip()[:30] or f"user{i + 1}", a.username, a.password.get_secret_value(), a.cookie.get_secret_value(), a.bearer.get_secret_value())
                                for i, a in enumerate(req.accounts)], req.login_url, req.login_mode)

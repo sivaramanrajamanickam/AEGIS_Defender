@@ -18,6 +18,7 @@ from bench.api_manifest import MANIFEST
 from bench.run_bench import guard
 
 NATIVE = os.environ.get("BENCH_NATIVE_BIN", "")       # a folder with the challenge programs already built: used for quick checks without Docker
+GO = "GODEBUG=rsa1024min=0"                           # newer Go versions refuse to sign with the deliberately small key of jwt-weak-rsa-key
 QUIET = re.compile(r"^(access:|jwt:(?!authz|in-storage)|probe:|cache:|api:unauth|auth:anon)")
 
 
@@ -36,23 +37,26 @@ class Server:
         self.root, self.name, self.vuln, self.port, self.c = root, name, vulnerable, port, c
         self.box, self.proc = f"apich-{name}-{port}", None
 
-    async def token(self):
+    async def token(self, cmd="jwt"):
         flag = f"--vulnerable={'true' if self.vuln else 'false'}"
         if NATIVE:
-            rc, o, _ = await sh("env", "-C", f"{self.root}/challenges/{self.name}", f"{NATIVE}/{self.name}", "jwt", flag, timeout=30)
+            run = ["env", "-C", f"{self.root}/challenges/{self.name}", GO, f"{NATIVE}/{self.name}", cmd]
         else:
-            rc, o, _ = await sh("docker", "run", "--rm", f"apich/{self.name}", "jwt", flag, timeout=60)
-        m = re.search(r"eyJ[\w-]+\.[\w-]*\.[\w-]*", o)
+            run = ["docker", "run", "--rm", "-e", GO, f"apich/{self.name}", cmd]
+        rc, o, e = await sh(*run, flag, timeout=60)
+        if rc and "unknown flag" in o + e:                    # some tokens are the same for both copies
+            rc, o, e = await sh(*run, timeout=60)
+        m = re.search(r"eyJ[\w-]+(\.[\w-]*){4}|eyJ[\w-]+\.[\w-]*\.[\w-]*", o)
         return m.group(0) if rc == 0 and m else ""
 
     async def __aenter__(self):
         v = "true" if self.vuln else "false"
         if NATIVE:
-            self.proc = subprocess.Popen([f"{NATIVE}/{self.name}", "serve", "-p", str(self.port), f"--vulnerable={v}"], cwd=f"{self.root}/challenges/{self.name}", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # nosec B603
+            self.proc = subprocess.Popen([f"{NATIVE}/{self.name}", "serve", "-p", str(self.port), f"--vulnerable={v}"], cwd=f"{self.root}/challenges/{self.name}", env={**os.environ, "GODEBUG": "rsa1024min=0"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # nosec B603
         else:
             await sh("docker", "rm", "-f", self.box)
             extra = ["-e", f"VULNERABLE={v}", f"apich/{self.name}"] if self.c.get("env") else [f"apich/{self.name}", "serve", f"--vulnerable={v}"]
-            rc, _, e = await sh("docker", "run", "-d", "--memory", "300m", "--name", self.box, "-p", f"127.0.0.1:{self.port}:8080", *extra)
+            rc, _, e = await sh("docker", "run", "-d", "--memory", "300m", "-e", GO, "--name", self.box, "-p", f"127.0.0.1:{self.port}:8080", *extra)
             if rc:
                 raise RuntimeError(f"not started: {e.strip()[-100:]}")
         for _ in range(40):
@@ -73,11 +77,14 @@ async def scan(srv, c):
     base = f"{c.get('scheme', 'http')}://127.0.0.1:{srv.port}"
     accts = []
     for n, b in enumerate(c.get("bearer", [])):
-        tok = await srv.token() if b == "jwt" else b
+        tok = await srv.token(b) if b.startswith("jwt") else b
         if not tok:
             raise RuntimeError("no sample token")
         accts.append(Account("admin" if "admin" in b else f"user{n + 1}", "", "", bearer=tok))
-    cfg = AuthConfig(accts, "", "form", write_approved=True, manifest={"disposable": True}, allow_invalid_tls=True)
+    if c.get("oauth"):
+        accts.append(Account("client", *c["oauth"][1:]))
+    cfg = AuthConfig(accts, base + c["oauth"][0] if c.get("oauth") else "", "oauth" if c.get("oauth") else "form", write_approved=True, manifest={"disposable": True}, allow_invalid_tls=True, token_secret=c.get("secret", ""),
+                     foreign_tokens=[await srv.token(c["foreign"])] if c.get("foreign") else [])
     wa = WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 30, "seeds": c.get("seeds", [])}, auth_cfg=cfg)
     await asyncio.wait_for(wa.run(), 240)
     return wa.findings

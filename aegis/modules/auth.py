@@ -55,7 +55,7 @@ class Account:
 class AuthConfig:
     accounts: list[Account]
     login_url: str = ""
-    login_mode: str = "form"         # "form" (HTML login form; falls back to the browser when the page has none), "json" (POST JSON to login_url) or "browser" (real headless browser fills the form)
+    login_mode: str = "form"         # "form" (HTML login form; falls back to the browser when the page has none), "json" (POST JSON to login_url), "oauth" (client id and secret as username and password, sent to the token address in login_url) or "browser" (real headless browser fills the form)
     json_user_key: str = "username"
     json_pass_key: str = "password"
     user_selector: str = ""          # browser login: CSS selector of the username box, e.g. "#credential" (optional; auto-detected when empty)
@@ -68,8 +68,11 @@ class AuthConfig:
     manifest: dict | None = None     # controlled-testing manifest (identities, seeded resources, ownership): see modules/interaction_engine.py
     write_approved: bool = False     # operator approval for state-changing test requests (needs profile advanced + a manifest that says disposable: true)
 
+    token_secret: str = field(default="", repr=False)                            # optional: the signing secret of the TEST system's tokens, for tests with validly signed but changed tokens
+    foreign_tokens: list[str] = field(default_factory=list, repr=False)           # optional: tokens the same login provider issued for ANOTHER service; this site must refuse them
+
     def secrets(self) -> list[str]:
-        return [s for a in self.accounts for s in a.secrets()]
+        return [s for a in self.accounts for s in a.secrets()] + [s for s in (self.token_secret, *self.foreign_tokens) if len(s) >= 4]
 
     def public(self) -> dict:
         """What may be stored with the scan: labels and mode only - never credentials, never usernames."""
@@ -233,7 +236,7 @@ async def _login_inner(aud, cfg: AuthConfig, acct: Account, known_forms: list[di
         return s
     s.client = _new_client(verify=not cfg.allow_invalid_tls)
     try:
-        if cfg.login_mode == "json":
+        if cfg.login_mode in ("json", "oauth"):
             return await _login_json(aud, cfg, acct, s)
         if cfg.login_mode == "browser":
             return await _login_browser(aud, cfg, acct, s)
@@ -321,7 +324,10 @@ async def _login_json(aud, cfg, acct, s: Session) -> Session:
     await aud.g.throttle()
     s.login_page = url
     s.pre_cookies = {}
-    r = await s.client.post(url, json={cfg.json_user_key: acct.username, cfg.json_pass_key: acct.password}, headers={"Origin": f"{urlparse(url).scheme}://{urlparse(url).netloc}"})
+    if cfg.login_mode == "oauth":
+        r = await s.client.post(url, data={"grant_type": "client_credentials"}, auth=(acct.username, acct.password))
+    else:
+        r = await s.client.post(url, json={cfg.json_user_key: acct.username, cfg.json_pass_key: acct.password}, headers={"Origin": f"{urlparse(url).scheme}://{urlparse(url).netloc}"})
     s.login_set_cookies = r.headers.get_list("set-cookie")
     token = None
     try:
@@ -338,7 +344,7 @@ async def _login_json(aud, cfg, acct, s: Session) -> Session:
         s.token = token
     s.ok = r.status_code < 400 and bool(token or s.login_set_cookies)
     s.landing = aud.base + "/"
-    s.detail = f"JSON login returned HTTP {r.status_code}; " + ("token received" if token else "session cookie set" if s.login_set_cookies else "no token or session cookie issued")
+    s.detail = f"{'OAuth' if cfg.login_mode == 'oauth' else 'JSON'} login returned HTTP {r.status_code}; " + ("token received" if token else "session cookie set" if s.login_set_cookies else "no token or session cookie issued")
     return s
 
 
