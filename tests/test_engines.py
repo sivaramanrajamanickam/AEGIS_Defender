@@ -152,3 +152,16 @@ def test_a_site_that_does_not_answer_is_not_a_clean_site(capsys):
 def test_reports_never_share_one_file():
     from aegis.cli import beside
     assert beside("a.html", ".json") == "a.json" and beside("a", ".json") == "a.json" and beside("a", ".csv") != beside("a", ".json")
+
+
+def test_browser_and_requests_carry_one_name():
+    from aegis.modules import auth, jscrawl
+    assert jscrawl.crawler_ua() == auth.UA == web.UA                     # some sites end a session that comes from another browser
+
+
+def test_a_switch_is_never_tested():
+    res = crawler.CrawlResult()
+    res.pages = {"http://t/security?phpids=on": {}, "http://t/list?q=1": {}}
+    res.params["http://t/set"].update({"enable_filter", "name"})
+    assert set(probes.targets(res)) == {("http://t/list?q=1", "q"), ("http://t/set", "name")}
+    assert crawler.UNSAFE_URL.search("http://t/security?phpids=on") and not crawler.UNSAFE_URL.search("http://t/list?q=1")
