@@ -15,6 +15,7 @@ on:
       crawl_pages: {description: "Max pages to crawl", default: "150", required: false}
       js_crawl: {description: "Also explore JavaScript-built pages with a headless browser (needed for React/Next.js/Vue sites)", type: boolean, default: true, required: false}
       test_username: {description: "Signed-in testing: the client's TEST account username (leave empty for no login). The PASSWORD is read from the repository secret AEGIS_TEST_PASSWORD", required: false}
+      admin_username: {description: "Signed-in testing: a second TEST account with administrator rights (optional). Its PASSWORD is read from the repository secret AEGIS_TEST_ADMIN_PASSWORD", required: false}
       login_url: {description: "Signed-in testing: login page address, e.g. https://client.example/auth/login", required: false}
       login_mode: {description: "Signed-in testing: form | browser | json (form switches to the browser by itself on JavaScript sites)", default: form, required: false}
       user_selector: {description: "Optional: CSS selector of the username box on the login page, e.g. #credential (use with pass_selector)", required: false}
@@ -22,6 +23,8 @@ on:
       verify_url: {description: "Optional: after login this path (e.g. /api/me) must answer 200 while signed in, else the login is not accepted", required: false}
       verify_text: {description: "Optional: text the verify_url answer must contain", required: false}
       accounts_authorised: {description: "Tick to confirm the client supplied this test account for this assessment and agreed to signed-in testing", type: boolean, default: false, required: false}
+      visitor_view: {description: "Also open pages like an ordinary visitor and watch what outside scripts do", type: boolean, default: false, required: false}
+      own_checks_only: {description: "Careful scan of a live site: only AEGIS's own checks, without nuclei, nmap, ZAP and the other outside tools", type: boolean, default: false, required: false}
       repo_url: {description: "Optional: client source repo to clone for SAST/secrets/dependency scans (https URL; private repos need a PAT secret)", required: false}
 permissions:
   contents: read
@@ -30,6 +33,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - name: Signed-in scans need a private repository
+        if: ${{ !github.event.repository.private && (inputs.test_username != '' || inputs.admin_username != '') }}
+        run: |
+          echo "This repository is public: anybody could read the log and download the report. Copy AEGIS into a PRIVATE repository and start the signed-in scan there."
+          exit 2
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
@@ -73,6 +81,9 @@ jobs:
           PAGES: ${{ inputs.crawl_pages }}
           JS: ${{ inputs.js_crawl }}
           TEST_USER: ${{ inputs.test_username }}
+          ADMIN_USER: ${{ inputs.admin_username }}
+          VISITOR: ${{ inputs.visitor_view }}
+          OWN_ONLY: ${{ inputs.own_checks_only }}
           LOGIN_URL: ${{ inputs.login_url }}
           LOGIN_MODE: ${{ inputs.login_mode }}
           VURL: ${{ inputs.verify_url }}
@@ -81,6 +92,7 @@ jobs:
           PSEL: ${{ inputs.pass_selector }}
           ACCT_OK: ${{ inputs.accounts_authorised }}
           AEGIS_PASS_USER: ${{ secrets.AEGIS_TEST_PASSWORD }}      # never printed, never stored by AEGIS
+          AEGIS_PASS_ADMIN: ${{ secrets.AEGIS_TEST_ADMIN_PASSWORD }}
         run: |
           ARGS=()
           if [ -n "$REPO_URL" ]; then ARGS+=(--repo /tmp/client_src); fi
@@ -94,10 +106,17 @@ jobs:
             ARGS+=(--zap-active)
           fi
           if [ "$JS" = "true" ]; then ARGS+=(--js-crawl); fi
+          if [ "$VISITOR" = "true" ]; then ARGS+=(--visitor-view); fi
+          if [ "$OWN_ONLY" = "true" ]; then ARGS+=(--tools none); fi
+          if [ -n "$ADMIN_USER" ] && [ -z "$TEST_USER" ]; then echo "Give test_username as well: the scan compares an ordinary account with the administrator."; exit 2; fi
           if [ -n "$TEST_USER" ]; then
             if [ "$ACCT_OK" != "true" ]; then echo "Tick 'accounts_authorised' to confirm the client supplied the test account."; exit 2; fi
             if [ -z "$AEGIS_PASS_USER" ]; then echo "Add the repository secret AEGIS_TEST_PASSWORD (Settings > Secrets and variables > Actions) first."; exit 2; fi
             ARGS+=(--account "user:$TEST_USER" --accounts-authorised --login-mode "${LOGIN_MODE:-form}")
+            if [ -n "$ADMIN_USER" ]; then
+              if [ -z "$AEGIS_PASS_ADMIN" ]; then echo "Add the repository secret AEGIS_TEST_ADMIN_PASSWORD first."; exit 2; fi
+              ARGS+=(--account "admin:$ADMIN_USER")
+            fi
             if [ -n "$LOGIN_URL" ]; then ARGS+=(--login-url "$LOGIN_URL"); fi
             if [ -n "$VURL" ]; then ARGS+=(--verify-url "$VURL"); fi
             if [ -n "$VTXT" ]; then ARGS+=(--verify-text "$VTXT"); fi
