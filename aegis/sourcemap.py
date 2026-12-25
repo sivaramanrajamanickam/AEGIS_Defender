@@ -37,6 +37,26 @@ SPRING = re.compile(r"""@(Get|Post|Put|Patch|Delete|Request)Mapping\(\s*(?:value
 SPRING_PARAM = re.compile(r"""@RequestParam(?:\([^)]*?["'](\w+)["'][^)]*\))?\s*(?:final\s+)?[\w<>\[\]]+\s+(\w+)""")
 
 
+XML_NAME = re.compile(r"""\.(?:find|findall|findtext|iterfind|iter|xpath|getElementsByTagName|SelectNodes|SelectSingleNode)\(\s*["'](?:\.?/{0,2})([A-Za-z_][\w.\-]{0,30})["']""")
+PHP_XML = re.compile(r"\$(\w+)((?:->[A-Za-z_]\w{0,30})+)(?!\w*\()")
+
+
+def _xml_tags(body: str) -> list[str]:
+    """Element names the code looks for in an XML document, so that a test document has the shape the program reads."""
+    if not re.search(r"(?i)xml|etree", body):
+        return []
+    out = XML_NAME.findall(body)
+    for fn, arg in re.findall(r"def (\w+)\(\s*(\w+)[^)]*\):", body):          # a small helper: txt('title') calls m.find(name)
+        if re.search(rf"\.(?:find|findtext|findall)\(\s*{arg}\b", body):
+            out += re.findall(rf"\b{fn}\(\s*[\"']([A-Za-z_][\w.\-]{{0,30}})[\"']", body)
+    roots = set(re.findall(r"\$(\w+)\s*=\s*(?:@?simplexml_\w+|new SimpleXMLElement)", body))
+    walked = set(re.findall(r"foreach\s*\([^)]*?\s+as\s+(?:\$\w+\s*=>\s*)?\$(\w+)", body))
+    for var, chain in PHP_XML.findall(body):
+        if var in roots | walked:
+            out += [t for t in chain.split("->") if t]
+    return list(dict.fromkeys(out))[:20]
+
+
 def _values(body: str, name: str) -> list[str]:
     """Fixed words the code compares this input with (mode == "template", case 'delete':). One test per word reaches code that a random word never does."""
     n = re.escape(name)
@@ -54,7 +74,7 @@ def _values(body: str, name: str) -> list[str]:
 def _route(method, path, params=(), body="", defaults=None, files=(), cookies=(), headers=(), src="", raw=False, js=False, name="") -> dict:
     names = list(dict.fromkeys(params))
     return {"method": method, "path": path, "params": names + list(dict.fromkeys(headers)), "defaults": {k: v for k, v in (defaults or {}).items() if v},
-            "choices": {n: c for n in names if (c := _values(body, n))}, "files": list(dict.fromkeys(files)), "cookies": list(dict.fromkeys(cookies)), "raw": raw, "json": js, "source": src,
+            "choices": {n: c for n in names if (c := _values(body, n))}, "files": list(dict.fromkeys(files)), "cookies": list(dict.fromkeys(cookies)), "raw": raw, "json": js, "source": src, "tags": _xml_tags(body),
             "danger": bool(DANGER.search(" ".join([path, name, *names])))}
 
 
@@ -131,6 +151,17 @@ def _spring(text: str, src: str) -> list[dict]:
     return out
 
 
+def proxied(root: Path) -> list[str]:
+    """Folders that the web server passes on to another program (ProxyPass, proxy_pass), from its settings, the Dockerfile and start scripts."""
+    out: list[str] = []
+    for f in root.rglob("*"):
+        if (f.suffix in (".conf", ".sh", ".htaccess") or f.name.startswith(("Dockerfile", ".htaccess", "nginx"))) and f.is_file() and not f.is_symlink() and f.stat().st_size < 200_000 \
+                and not SKIP_DIR.search(str(f.relative_to(root).parent).replace("\\", "/") + "/"):
+            t = f.read_text("utf-8", "replace")
+            out += re.findall(r"""ProxyPass\s+["']?(/[\w./-]+)""", t) + re.findall(r"""location\s+(?:\^~\s+|=\s+)?(/[\w./-]+)\s*\{[^}]*proxy_pass""", t)
+    return [p for p in dict.fromkeys(out) if len(p) > 1][:20]
+
+
 def docroot(root: Path, files: list[Path]) -> Path:
     """Folder that the web server publishes, for file-based PHP sites."""
     for n in ("public", "web", "htdocs", "public_html", "www", "html"):
@@ -168,6 +199,8 @@ def routes(folder: str) -> list[dict]:
             out += _express(t, rel, mounts)
         else:
             out += _spring(t, rel)
+    for path in proxied(root):
+        out.append(_route("GET", path, src="web server settings"))
     seen, uniq = set(), []
     for r in out:
         k = (r["method"], r["path"])

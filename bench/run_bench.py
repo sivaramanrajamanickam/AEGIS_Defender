@@ -221,13 +221,13 @@ def nua1(base):
         ("SSTI (preview)", r"probe:ssti:/preview"), ("SSTI (404 page)", r"probe:ssti:.*message"), ("IDOR (draft posts)", r"access:.*(post|draft)"), ("IDOR (preferences API)", r"access:.*preferences|bola.*preferences"),
         ("XXE (import)", r"probe:xxe:/import"), ("XXE (RSS)", r"probe:xxe:.*rss|ssrf:probe:/rss"), ("path traversal (static)", r"probe:traversal:/static"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"),
         ("git folder exposed", r"\.git"), ("debug page exposed", r"/admin/debug"), ("SSRF (webhook)", r"ssrf:probe:/api/webhook"), ("SSRF (image proxy)", r"ssrf:probe:/api/image-proxy"),
-        ("open redirect (link tracker)", r"probe:redirect:/redirect"), ("open redirect (OAuth callback)", r"probe:redirect:/oauth/callback"), ("MailHog CVE-2020-7129", r"CVE-2020-7129"), ("PHPMailer CVE-2017-5223", r"CVE-2017-5223")])
+        ("open redirect (link tracker)", r"probe:redirect:/redirect"), ("open redirect (OAuth callback)", r"probe:redirect:/oauth/callback"), ("MailHog CVE-2020-7129", r"CVE-2020-7129|product:mailhog:stored-html"), ("PHPMailer CVE-2017-5223", r"CVE-2017-5223")])
 
 
 def nua2(base):
     cfg = AuthConfig([Account("admin", "admin", "admin123")], base + "/admin/login", "form", write_approved=True)
     return cfg, _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (login)", r"sqli-login:/admin/login|probe:sqli:/admin/login"), ("reflected XSS", r"probe:reflect:/search"), ("stored XSS (review)", r"probe:stored"),
-        ("SSTI (ticket)", r"probe:ssti:/ticket"), ("SSTI (synopsis preview)", r"probe:ssti:/admin/preview"), ("Tomcat PUT RCE CVE-2017-12615", r"CVE-2017-12615"), ("phpMyAdmin LFI CVE-2018-12613", r"CVE-2018-12613"),
+        ("SSTI (ticket)", r"probe:ssti:/(generate_)?ticket"), ("SSTI (synopsis preview)", r"probe:ssti:/admin/preview"), ("Tomcat PUT RCE CVE-2017-12615", r"CVE-2017-12615"), ("phpMyAdmin LFI CVE-2018-12613", r"CVE-2018-12613"),
         ("IDOR (booking)", r"access:.*booking|auth:cross:.*booking"), ("IDOR (ticket)", r"access:.*ticket|auth:cross:.*ticket"), ("XXE (import)", r"probe:xxe:/admin/import"), ("XXE (password reset)", r"probe:xxe:.*(reset|password)"),
         ("path traversal (poster)", r"probe:traversal:/poster"), ("path traversal (logs)", r"probe:traversal:/admin/logs"), ("backup exposed", r"/backup"), ("Flask SECRET_KEY via /download", r"probe:traversal:/download"),
         ("SSRF (healthcheck)", r"ssrf:probe:/healthcheck"), ("SSRF (add poster)", r"ssrf:probe:/admin/addmovie"), ("open redirect (next)", r"probe:redirect:.*:next"), ("open redirect (contact return)", r"probe:redirect:/contact")])

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
 from ..scope import ScopeError
-from . import access, crawler
+from . import access, auth, crawler
 from .stateful import ADDRESSISH, CONF, LIKELY, MANUAL, SKIP_FIELD, TEXTY, Stateful, _name_of, privileged
 
 FLOW_BUDGET = 900
@@ -84,7 +84,7 @@ def filler(x: dict, marker: str, base: str):
     if t in ("file", "reset", "image", "radio", "password"):
         return None
     if t in ("submit", "button"):
-        return v or None
+        return v                                                  # a named button without a value is sent empty, as browsers do: programs look for its name
     if v and t != "textarea":
         return v
     if x.get("options"):
@@ -400,6 +400,38 @@ class Flows(Stateful):
                     f.evidence += f" But '{refused[0]}' was refused at the same address, so the site does check something: if both accounts belong to one team, this can be intended. A person has to decide."
             await self._delete(rec, who, own, path)
 
+    async def two_visitors(self):
+        """A site without accounts keeps a visitor's list, basket or order behind a number. Can a second visitor, with a browser of its own, open and change it?"""
+        own = self._client("anonymous") if self.sources[0][0] == "anonymous" else None
+        for rec in [r for r in self.records if r.owner == "anonymous"][:5] if own else []:
+            path = shape(urlparse(rec.url).path)
+            async with auth._new_client(verify=not self.aud.auth_cfg.allow_invalid_tls) as second:
+                ref, r = await self.req(own, rec.url), await self.req(second, rec.url)
+                if ref is None or r is None or r.status_code != 200 or not (rec.marker in r.text if rec.marker else _plain(ref.text, []) == _plain(r.text, [])):
+                    self.blocked += r is not None
+                    continue
+                self.tested += 1
+                changed = False
+                for g in crawler.parse_html(r.text[:600_000]).forms:
+                    act = urljoin(rec.url, g["action"] or rec.url)
+                    vals = {x.get("value") for x in g["inputs"]} | {v for *_, v in slots(act)}
+                    if g["method"] != "post" or not rec.ids & vals or DELETE_WORD.search(act + " " + " ".join(f"{x['name']} {x.get('value')}" for x in g["inputs"])):
+                        continue
+                    a, b = _plain((await self.req(own, rec.url)).text, []), _plain((await self.req(own, rec.url)).text, [])
+                    await self.post(second, g | {"action_url": act}, self._fill(g, "aeg" + secrets.token_hex(4)))
+                    c = await self.req(own, rec.url)
+                    changed = a == b and c is not None and c.status_code == 200 and _plain(c.text, []) != b
+                    break
+            if changed:
+                self.add(f"access:bola-write:{path}:second visitor", f"A list or record of one visitor can be CHANGED by another visitor: {path}", "medium", rec.url,
+                         "AEGIS created this record as one visitor. A second visitor, with no cookie of the first, opened the same address and sent the form on it: the first visitor then saw the change.",
+                         "Everyone who sees or guesses the address (browser history, a shared link, a log file) can change somebody else's list or order.",
+                         "Tie the record to the visitor's own session cookie, and ask for it before every change. For sharing, make a separate read-only address.", ["CWE-639", "CWE-862"], CONF, "high", cat="access-control")
+            elif rec.marker:
+                self.add(f"access:bola-created:{path}:second visitor", f"A record of one visitor can be opened by anyone who has its address: {path}", "low", rec.url,
+                         "AEGIS created this record as one visitor and opened it as another. If the address is meant to be shared, this is fine.", "Records can be read by people who find or guess the address.",
+                         "Tie private records to the visitor's own session.", ["CWE-639"], MANUAL, "low", cat="access-control")
+
     async def _change(self, rec, label, own, cl, path, name, whom):
         if not rec.marker:
             return
@@ -628,7 +660,7 @@ class Flows(Stateful):
                                  "Refuse quantities below 1 on the server.", ["CWE-840", "CWE-20"], LIKELY, "medium", cat="business-logic")
 
     async def go(self):
-        for name, fn in (("use the site", self.use_site), ("whose record is it", self.whose), ("add, read, delete by action word", self.action_api), ("order of steps", self.order), ("prices and quantities", self.money)):
+        for name, fn in (("use the site", self.use_site), ("whose record is it", self.whose), ("two visitors", self.two_visitors), ("add, read, delete by action word", self.action_api), ("order of steps", self.order), ("prices and quantities", self.money)):
             try:
                 await fn()
             except ScopeError as e:

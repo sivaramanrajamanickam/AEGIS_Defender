@@ -132,6 +132,7 @@ class CrawlResult:
     cookie_seeds: dict = field(default_factory=dict)         # url -> cookie names the endpoint reads (operator-supplied)
     post_endpoints: set = field(default_factory=set)         # operator-supplied POST endpoints with no known fields (XML/JSON bodies)
     choices: dict = field(default_factory=dict)              # url(no query) -> {param: [words the program compares it with]} (from the source code)
+    xml_tags: dict = field(default_factory=dict)             # url(no query) -> element names the program reads from XML (from the source code)
     logout_params: dict = field(default_factory=dict)        # log-out address -> its parameters: tested last, with a session of its own
     delete_calls: list = field(default_factory=list)         # (url, method, names) of delete addresses known from the source code: only ever used on AEGIS' own test records
     form_defaults: dict = field(default_factory=dict)                # url(no query) -> [(field, harmless default)] of a GET form, so probes send the whole form, button included
@@ -257,10 +258,10 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
         ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
         info = {"status": r.status_code, "depth": depth, "ctype": ctype, "size": len(r.content), "title": "", "cache": r.headers.get("cache-control", ""), "final_url": str(r.url) if str(r.url) != url else ""}
         res.pages[url] = info
-        if "html" not in ctype and "xml" not in ctype and "json" not in ctype:
+        if not any(k in ctype for k in ("html", "xml", "json", "text/plain", "csv")):
             continue
         text = r.text[:600_000]
-        if "json" in ctype or "xml" in ctype:
+        if "html" not in ctype:
             info["hash"] = hashlib.sha1(text.encode(errors="ignore"), usedforsecurity=False).hexdigest()[:12]
             res.texts[url] = text[:60_000]
             continue
@@ -367,6 +368,8 @@ def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
             if hdrs:
                 res.header_seeds.setdefault(url, []).extend(hdrs)
             res.cookie_seeds.setdefault(url, []).extend(sd.get("cookies") or [])
+            if sd.get("tags"):
+                res.xml_tags[url] = list(sd["tags"])
         except Exception:
             continue
         if method == "GET":

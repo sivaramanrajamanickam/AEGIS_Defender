@@ -27,7 +27,7 @@ from . import access, auth, crawler
 from .probes import SQL_ERR
 
 CONF, LIKELY, MANUAL = V.CONFIRMED.value, V.LIKELY.value, V.NEEDS_MANUAL.value
-BUDGET = 700
+BUDGET = 1100
 LDAP_ERR = re.compile(r"(?i)bad search filter|invalid (ldap )?(search )?filter|ldapexception|javax\.naming\.|ldap_search\(\)|unbalanced parenthes[ei]s.{0,40}filter")
 XPATH_ERR = re.compile(r"(?i)xpath(exception| error| syntax|evalerror)|invalid (xpath )?predicate|simplexmlelement::xpath|domxpath::|unfinished literal|lxml\.etree")
 TEXTY = ("text", "search", "textarea", "input", "", "email", "url", "tel")

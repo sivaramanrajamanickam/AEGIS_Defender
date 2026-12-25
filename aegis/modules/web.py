@@ -178,7 +178,7 @@ class WebAuditor:
             await self.g.throttle()
             try:
                 r = await client.request(method, url, follow_redirects=False, **kw)
-            except httpx.HTTPError:
+            except (httpx.HTTPError, httpx.InvalidURL):          # a page can contain addresses that are not valid at all
                 return r              # nothing answered: None. A redirect that leads to a dead address: the redirect itself, the site is alive
             if r.is_redirect and r.headers.get("location"):
                 nxt = urljoin(url, r.headers["location"])
@@ -253,16 +253,19 @@ class WebAuditor:
                 steps.append(("authenticated", "authenticated", "active_safe", self.check_auth))
             else:
                 self.checks.append(CheckRecord("authenticated", "authenticated", "skipped", "no test account supplied: only what a visitor can reach was assessed"))
+            steps.append(("credentials", "credentials", "active_safe", self.check_credentials))
             steps.append(("multi-step", "access-control", "advanced", self.check_flows))       # before the probes: they also test the pages found here
             steps.append(("param-probes", "injection", "advanced", self.check_probes))
             steps.append(("stateful", "injection", "advanced", self.check_stateful))
+            steps.append(("every-mode", "injection", "advanced", self.check_deep))
+            steps.append(("known-products", "cve-detection", "advanced", self.check_products))
             steps.append(("library-flaws", "cve-detection", "advanced", self.check_knownflaws))
             steps.append(("proxy-cache", "access-control", "advanced", self.check_edge))
             if self.crawl_opts.get("js"):
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
             try:
                 for cid, cat, prof, fn in steps:
-                    if self._auth and cid in ("multi-step", "param-probes", "stateful", "library-flaws", "proxy-cache", "runtime-xss"):
+                    if self._auth and cid in ("multi-step", "param-probes", "stateful", "every-mode", "library-flaws", "proxy-cache", "runtime-xss"):
                         await self.keep_signed_in()
                     await self._run_check(cid, cat, prof, fn)
                 await self._finish_auth()
@@ -428,6 +431,24 @@ class WebAuditor:
         fs, note = await flows.run(self)
         self.findings += fs
         self.details["multi-step"] = note
+
+    async def check_credentials(self):
+        from . import credentials
+        fs, note = await credentials.run(self)
+        self.findings += fs
+        self.details["credentials"] = note
+
+    async def check_products(self):
+        from . import products
+        fs, note = await products.run(self)
+        self.findings += fs
+        self.details["known-products"] = note
+
+    async def check_deep(self):
+        from . import deep
+        fs, note = await deep.run(self)
+        self.findings += fs
+        self.details["every-mode"] = note
 
     async def check_stateful(self):
         from . import stateful
@@ -956,6 +977,14 @@ class WebAuditor:
                 if f.rule_id not in seen:
                     seen.add(f.rule_id)
                     self.findings.append(f)
+        from .. import phishing
+        for url, text in {self.base + "/": self.home_text, **(self.crawl_res.texts if self.crawl_res else {})}.items():
+            for rule, title, ev in phishing.page_signs(url, text) if "password" in (text or "") else []:
+                if rule not in seen:
+                    seen.add(rule)
+                    self.findings.append(Finding(title=title, category="phishing", severity="high", asset=self.host, url=url, source="aegis-phishing", rule_id=f"{rule}:{urlparse(url).path}", confidence="medium",
+                                                 verification=V.NEEDS_MANUAL.value, cwe=["CWE-506"], evidence=ev, impact="Passwords typed here may go to a criminal. A hacked site often hosts such a page without the owner knowing.",
+                                                 remediation="If this is not your own sign-in partner: take the page offline, look for other files changed on the same day, change the server's passwords and warn the people who used it."))
 
     async def check_api_exposure(self):
         from . import apiexpo
