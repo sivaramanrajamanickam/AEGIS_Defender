@@ -15,6 +15,7 @@ on:
       crawl_pages: {description: "Max pages to crawl", default: "150", required: false}
       js_crawl: {description: "Also explore JavaScript-built pages with a headless browser (needed for React/Next.js/Vue sites)", type: boolean, default: true, required: false}
       test_username: {description: "Signed-in testing: the client's TEST account username (leave empty for no login). The PASSWORD is read from the repository secret AEGIS_TEST_PASSWORD", required: false}
+      second_username: {description: "Signed-in testing: a second ordinary TEST account (optional), to check whether one member can open another's pages. PASSWORD: repository secret AEGIS_TEST_PASSWORD_2", required: false}
       admin_username: {description: "Signed-in testing: a second TEST account with administrator rights (optional). Its PASSWORD is read from the repository secret AEGIS_TEST_ADMIN_PASSWORD", required: false}
       login_url: {description: "Signed-in testing: login page address, e.g. https://client.example/auth/login", required: false}
       login_mode: {description: "Signed-in testing: form | browser | json (form switches to the browser by itself on JavaScript sites)", default: form, required: false}
@@ -34,7 +35,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Signed-in scans need a private repository
-        if: ${{ !github.event.repository.private && (inputs.test_username != '' || inputs.admin_username != '') }}
+        if: ${{ !github.event.repository.private && (inputs.test_username != '' || inputs.second_username != '' || inputs.admin_username != '') }}
         run: |
           echo "This repository is public: anybody could read the log and download the report. Copy AEGIS into a PRIVATE repository and start the signed-in scan there."
           exit 2
@@ -81,6 +82,7 @@ jobs:
           PAGES: ${{ inputs.crawl_pages }}
           JS: ${{ inputs.js_crawl }}
           TEST_USER: ${{ inputs.test_username }}
+          SECOND_USER: ${{ inputs.second_username }}
           ADMIN_USER: ${{ inputs.admin_username }}
           VISITOR: ${{ inputs.visitor_view }}
           OWN_ONLY: ${{ inputs.own_checks_only }}
@@ -92,6 +94,7 @@ jobs:
           PSEL: ${{ inputs.pass_selector }}
           ACCT_OK: ${{ inputs.accounts_authorised }}
           AEGIS_PASS_USER: ${{ secrets.AEGIS_TEST_PASSWORD }}      # never printed, never stored by AEGIS
+          AEGIS_PASS_USER2: ${{ secrets.AEGIS_TEST_PASSWORD_2 }}
           AEGIS_PASS_ADMIN: ${{ secrets.AEGIS_TEST_ADMIN_PASSWORD }}
         run: |
           ARGS=()
@@ -108,11 +111,15 @@ jobs:
           if [ "$JS" = "true" ]; then ARGS+=(--js-crawl); fi
           if [ "$VISITOR" = "true" ]; then ARGS+=(--visitor-view); fi
           if [ "$OWN_ONLY" = "true" ]; then ARGS+=(--tools none); fi
-          if [ -n "$ADMIN_USER" ] && [ -z "$TEST_USER" ]; then echo "Give test_username as well: the scan compares an ordinary account with the administrator."; exit 2; fi
+          if [ -n "$ADMIN_USER$SECOND_USER" ] && [ -z "$TEST_USER" ]; then echo "Give test_username as well: the scan compares the other accounts with it."; exit 2; fi
           if [ -n "$TEST_USER" ]; then
             if [ "$ACCT_OK" != "true" ]; then echo "Tick 'accounts_authorised' to confirm the client supplied the test account."; exit 2; fi
             if [ -z "$AEGIS_PASS_USER" ]; then echo "Add the repository secret AEGIS_TEST_PASSWORD (Settings > Secrets and variables > Actions) first."; exit 2; fi
             ARGS+=(--account "user:$TEST_USER" --accounts-authorised --login-mode "${LOGIN_MODE:-form}")
+            if [ -n "$SECOND_USER" ]; then
+              if [ -z "$AEGIS_PASS_USER2" ]; then echo "Add the repository secret AEGIS_TEST_PASSWORD_2 first."; exit 2; fi
+              ARGS+=(--account "user2:$SECOND_USER")
+            fi
             if [ -n "$ADMIN_USER" ]; then
               if [ -z "$AEGIS_PASS_ADMIN" ]; then echo "Add the repository secret AEGIS_TEST_ADMIN_PASSWORD first."; exit 2; fi
               ARGS+=(--account "admin:$ADMIN_USER")
