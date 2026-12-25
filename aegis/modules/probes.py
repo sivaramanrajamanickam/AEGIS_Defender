@@ -83,24 +83,25 @@ FIFTEEN = " ".join(f"UNION SELECT {n}" for n in range(5, 16)) + ")"
 
 
 async def timed_probe(send, base_value="1"):
-    """Blind detection by delay. send(value) performs one request. A kind counts only when: the delayed payload is >=2.2 s slower than the plain request, AND the same
-    payload with a zero delay is not slow (so the server is not just slow or rate limiting). Returns (kind, label, seconds) or None. Sleeps are 3 s at most."""
+    """Blind detection by delay. send(value) performs one request. A kind counts only when: the delayed payload is >=2.2 s slower than the plain request, the same
+    payload with a zero delay is not slow (so the server is not just slow or rate limiting), and the delay comes back when asked a second time. Returns (kind, label, seconds) or None. Sleeps are 3 s at most."""
     async def t(v):
         t0 = time.monotonic()
         await send(v)
         return time.monotonic() - t0
-    tb = max(await t(base_value), await t(base_value))
+    tb = min(await t(base_value), await t(base_value))             # the quickest answer is the honest one: a busy machine only ever adds time
     for kind, bad, ctl, label in TIMED:
         pre = base_value if kind == "sqli" else ""
         tp = await t(pre + bad)
         if FIVE in bad and 0.7 <= tp - tb < 2.2:               # SQLite cannot wait, it can only compute, and a fast server is done early: three times the work must take clearly longer
-            first, tp = tp, await t(pre + bad.replace(FIVE, FIFTEEN))
-            if tp - tb < 2 * (first - tb):
+            first, bad = min(tp, await t(pre + bad)), bad.replace(FIVE, FIFTEEN)
+            tp = await t(pre + bad)
+            if tp - tb < 1.8 * (first - tb):
                 continue
         if tp - tb >= 2.2:
-            tc = await t(pre + ctl)
-            if tc - tb < 1.2:
-                return kind, label, tp
+            tc = min(await t(pre + ctl), await t(pre + ctl))
+            if tc - tb < 1.2 and (tp2 := await t(pre + bad)) - tc >= 2.0:       # slow again when asked again, quick in between
+                return kind, label, min(tp, tp2)
     return None
 
 

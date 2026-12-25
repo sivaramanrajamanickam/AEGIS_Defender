@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from .. import kev
 from ..models import Finding, Verification, Confidence
+from ..modules.wire import rocketmq_version
 from .base import Adapter
 
 SEV = {"critical": "critical", "high": "high", "medium": "medium", "low": "low", "info": "info",
@@ -98,14 +99,16 @@ class Nuclei(Adapter):
 
 class NucleiKev(Nuclei):
     """The tests for flaws on CISA's 'known exploited' list, run on their own and first, so the most dangerous ones are never lost when the general run (many thousand tests) hits its time limit.
-    Tests that need a change on the target (tag 'intrusive', e.g. uploading a file) run only in the advanced profile; tests that can stop a service never run."""
+    Tests that change something on the target or run a command there (tag 'intrusive', e.g. uploading a file) run only on a target that the operator marked as disposable and
+    approved for writing tests (`writes`); the advanced profile alone is not enough. Tests that can stop a service never run."""
     id, timeout = "nuclei_kev", 1200
     categories = ["cve-detection"]
+    writes = False
     only: tuple = ()                                              # limit to some entries (used by the test server)
 
     def command(self, target, outfile, rps, profile):
         from ..kev import pack
-        skip = "dos,fuzz,bruteforce" + ("" if profile == "advanced" else ",intrusive")
+        skip = "dos,fuzz,bruteforce" + ("" if profile == "advanced" and self.writes else ",intrusive")
         return ["nuclei", "-u", target, "-jsonl", "-silent", "-rl", str(max(1, int(rps))), "-c", "10", "-timeout", "10", "-id", ",".join(self.only or pack()["cves"]), "-etags", skip]
 
 
@@ -154,6 +157,9 @@ class Nmap(Adapter):
                 amq = next((m for s in p.findall("script") for m in [re.search(r"ProviderVersion\W+(\d+(?:\.\d+)+)", s.get("output", ""))] if m), None)
                 if amq and "ActiveMQ" in ver:                        # its greeting carries the number, nmap only shows the name
                     ver = f"ActiveMQ OpenWire transport {amq.group(1)}"
+                mq = rocketmq_version(addr, port) if port in (10909, 10911) and p.get("protocol") == "tcp" else ""        # nmap does not know this service
+                if mq:
+                    name, ver = "rocketmq", f"RocketMQ broker {mq}"
                 assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver})
                 if port in self.RISKY:
                     findings.append(Finding(

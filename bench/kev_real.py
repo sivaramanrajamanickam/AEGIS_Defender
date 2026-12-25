@@ -111,6 +111,7 @@ async def look(cve: str, ports: list[int], folder: str = "", scan: bool = True) 
         if not kind:
             continue
         ad = NucleiKev()
+        ad.writes = True                                          # our own throw-away container
         ad.only, ad.timeout = (cve,), 240
         r = await ad.run(f"{kind}://127.0.0.1:{port}" if kind != "tcp" else f"127.0.0.1:{port}", rps=20, profile="advanced")
         if r.status != "ok":
@@ -182,6 +183,7 @@ async def control() -> list[str]:
     await asyncio.sleep(4)
     try:
         ad = NucleiKev()
+        ad.writes = True                                          # our own throw-away container
         ad.timeout = 600
         r = await ad.run("http://127.0.0.1:8099", rps=60, profile="advanced")
         return [f"control run {r.status}: {r.detail}"] if r.status != "ok" else [f.rule_id for f in r.findings if f.cve]

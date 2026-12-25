@@ -63,6 +63,7 @@ NAMED = [
 HIDDEN = " (version not shown)"
 # how nmap words the greeting of a service that is not a website (used on the "port" lines of the asset list)
 SERVICES = [
+    (r"RocketMQ broker " + N, "apache", "rocketmq", "Apache RocketMQ"),
     (r"ActiveMQ OpenWire transport " + N, "apache", "activemq", "Apache ActiveMQ"),
     (r"Samba (?:smbd )?" + N, "samba", "samba", "Samba"),
     (r"Exim smtpd " + N, "exim", "exim", "Exim"),

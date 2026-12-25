@@ -42,6 +42,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
+      - name: Free disk space (the scanners and their lists are large)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
       - run: |
           pip install -e ".[browser]" semgrep
           python -m playwright install --with-deps chromium
@@ -57,12 +59,13 @@ jobs:
           go install github.com/lc/gau/v2/cmd/gau@latest
           go install github.com/tomnomnom/waybackurls@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          go clean -cache -modcache
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
           git clone --depth 1 https://github.com/testssl/testssl.sh /opt/testssl && sudo ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh
           nuclei -update-templates -silent || true
           docker pull ghcr.io/zaproxy/zaproxy:stable
       - name: Refresh threat intel (KEV snapshot, nuclei templates, trivy DB)
-        run: aegis update
+        run: aegis update || echo "::warning::Not every list could be refreshed (see above). The scan goes on with the lists it has."
       - name: Tool health (installed AND executing)
         run: aegis tools
       - name: Clone client source (optional)

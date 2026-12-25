@@ -208,3 +208,28 @@ def test_blind_sql_test_works_on_fast_and_slow_servers():
     assert asyncio.run(probes.timed_probe(server(0.24)))[0] == "sqli"
     assert asyncio.run(probes.timed_probe(server(0.6)))[0] == "sqli"
     assert asyncio.run(probes.timed_probe(server(0, noise=1.2))) is None          # slow, but not slower with more work: chance, not injection
+
+
+def test_tests_that_change_the_target_need_the_disposable_mark():
+    from aegis.adapters.tools import NucleiKev
+    n = NucleiKev()
+    assert "intrusive" in n.command("u", "o", 5, "advanced")[-1]          # the advanced profile alone is not enough
+    n.writes = True
+    assert "intrusive" not in n.command("u", "o", 5, "advanced")[-1] and "intrusive" in n.command("u", "o", 5, "active_safe")[-1]
+
+
+def test_rocketmq_names_its_version():
+    import socket
+    import threading
+    from aegis.modules.wire import rocketmq_version
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        c, _ = srv.accept()
+        c.recv(1000)
+        c.sendall(b'\0\0\0\x60\0\0\0\x10{"code":0}{"table":{"brokerVersionDesc":"V5_1_0","x":"1"}}')
+        c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    assert rocketmq_version("127.0.0.1", srv.getsockname()[1]) == "5.1.0"
+    srv.close()
+    assert rocketmq_version("127.0.0.1", 9) == ""

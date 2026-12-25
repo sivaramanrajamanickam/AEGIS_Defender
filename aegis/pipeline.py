@@ -156,6 +156,8 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
             else:
                 target = tgt.url
                 guard.check_url(target, tid)
+            if tid == "nuclei_kev":
+                ad.writes = bool(profile == "advanced" and auth_cfg and auth_cfg.write_approved and (auth_cfg.manifest or {}).get("disposable") is True)
             if tid == "zap":
                 ad.auth_headers = zap_headers
                 ad.active = bool(zap_active and profile == "advanced")

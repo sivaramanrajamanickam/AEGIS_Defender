@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import os
 import re
 import socket
@@ -223,3 +224,16 @@ def messages(data: bytes) -> list[bytes]:
 
 def text(field: int, value: str) -> bytes:
     return bytes([field << 3 | 2, len(value)]) + value.encode()
+
+
+def rocketmq_version(host: str, port: int) -> str:
+    """Asks an Apache RocketMQ broker for its status (request 28, read-only) and returns the version it names, or an empty text."""
+    head = json.dumps({"code": 28, "flag": 0, "language": "JAVA", "opaque": 1, "serializeTypeCurrentRPC": "JSON", "version": 395}).encode()
+    try:
+        with _open(host, port) as s:
+            s.sendall(struct.pack(">II", len(head) + 4, len(head)) + head)
+            data = _read(s)
+    except OSError:
+        return ""
+    m = re.search(rb'"brokerVersionDesc"\s*:\s*"V(\d+)_(\d+)_(\d+)', data)
+    return ".".join(x.decode() for x in m.groups()) if m else ""
