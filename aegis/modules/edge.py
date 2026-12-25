@@ -61,6 +61,11 @@ class Edge:
                     if v == p:
                         continue
                     r2 = await self.req(cl, base + v)
+                    if access._body_ok(r2) and same(r2) and v in ("/" + p, "/." + p, "/%2e" + p) and access._body_ok(rnd) and auth._similar(rnd.text, r2.text):       # the same address by every reading, no longer refused, but every address here shows one and the same page
+                        self.add(f"access:path-bypass:{p}", f"{p}: the block disappears when the address is written differently", "medium", base + v,
+                                 f"{p} is refused (HTTP {r.status_code}) but {v}, which means the same, is not. This server shows the same content for every address, so AEGIS cannot tell whether that is the protected page.", "If it is the protected page, the block protects one spelling only.",
+                                 "Check permissions inside the application, and let the proxy clean up (decode, normalise) the path before it applies rules.", ["CWE-22", "CWE-178", "CWE-863"], V.NEEDS_MANUAL.value)
+                        break
                     if access._body_ok(r2) and not same(r2):
                         self.add(f"access:path-bypass:{p}", f"{p}: the block can be avoided by writing the address differently", "high", base + v,
                                  f"{p} is refused (HTTP {r.status_code}) but {v} opened (HTTP 200) without login.", "The access rule protects one spelling of the address, not the page itself.",

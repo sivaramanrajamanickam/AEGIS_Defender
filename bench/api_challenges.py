@@ -4,6 +4,7 @@ skipped is 'not tested', never a pass. What is and is not covered is written dow
 from __future__ import annotations
 
 import asyncio
+import glob
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import subprocess  # nosec B404 - fixed docker commands
 import sys
 import time
 
+from aegis import lint
 from aegis.modules.auth import Account, AuthConfig
 from aegis.modules.web import WebAuditor
 from bench import provenance, scoring
@@ -62,7 +64,11 @@ class Server:
         for _ in range(40):
             if (await sh("curl", "-sk", "-o", "/dev/null", f"{self.c.get('scheme', 'http')}://127.0.0.1:{self.port}/", timeout=10))[0] == 0:
                 return self
+            for u in ("http", "https") if self.c.get("grpc") else ():                                  # speaks HTTP/2 only; the fixed copy also wants TLS
+                if (await sh("curl", "-sk", "--http2-prior-knowledge", "-o", "/dev/null", f"{u}://127.0.0.1:{self.port}/", timeout=10))[0] == 0:
+                    return self
             await asyncio.sleep(0.5)
+        await self.__aexit__()                                 # a server that never answered must not keep the port
         raise RuntimeError("not started: no answer")
 
     async def __aexit__(self, *a):
@@ -85,7 +91,7 @@ async def scan(srv, c):
         accts.append(Account("client", *c["oauth"][1:]))
     cfg = AuthConfig(accts, base + c["oauth"][0] if c.get("oauth") else "", "oauth" if c.get("oauth") else "form", write_approved=True, manifest={"disposable": True}, allow_invalid_tls=True, token_secret=c.get("secret", ""),
                      foreign_tokens=[await srv.token(c["foreign"])] if c.get("foreign") else [])
-    wa = WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 30, "seeds": c.get("seeds", [])}, auth_cfg=cfg)
+    wa = WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 30, "seeds": c.get("seeds", []), **({"firebase": {"host": base, **{k: v.format(base=base) for k, v in c["firebase"].items()}}} if c.get("firebase") else {})}, auth_cfg=cfg)
     await asyncio.wait_for(wa.run(), 240)
     return wa.findings
 
@@ -93,6 +99,11 @@ async def scan(srv, c):
 async def one(root, name, c, port):
     if c["status"] in ("unsupported", "manual"):
         return name, {"state": scoring.NOT_TESTED if c["status"] == "unsupported" else scoring.MANUAL, "why": c["reason"]}
+    if c["status"] == "files":
+        bad, good = (sorted(glob.glob(f"{root}/challenges/{name}/{c[k]}")) for k in ("bad", "good"))
+        res = {f: lint.check(f)[1] for f in bad + good}
+        seen = [f for f in bad if res[f]]
+        return name, {"state": scoring.FOUND if bad and len(seen) == len(bad) else scoring.MISSED, "vulnerable": [f"{len(seen)} of {len(bad)} weak documents reported"], "fixed": [os.path.basename(f) for f in good if res[f]]}
     if not NATIVE:
         rc, _, e = await sh("docker", "build", "-q", "-t", f"apich/{name}", "-f", f"{root}/challenges/{name}/Dockerfile", root)
         if rc:

@@ -1,6 +1,7 @@
 """All 119 challenges of cerberauth/api-vulns-challenges, one line each, so the score is always 'x of 119' and never 'x of the ones we picked'.
   wired        AEGIS scans the vulnerable and the fixed copy; `expect` is the family of finding that counts. AEGIS never sees `expect`.
   control      a secure API with nothing to find: AEGIS must stay quiet (no medium-or-higher finding about login or tokens)
+  files        sample documents instead of a server: AEGIS' document reader (aegis lint) must report every weak one and none of the good ones
   unsupported  AEGIS has no test for this yet. Counted as NOT TESTED, never as a pass.
   manual       cannot be judged by this kind of scan (no running server, needs an outside account or a person)
 `seeds` is the endpoint list of the README; `bearer` are the example tokens the README hands out ("jwt" = ask the challenge itself for its sample token)."""
@@ -26,8 +27,11 @@ def manual(reason):
     return {"status": "manual", "reason": reason}
 
 
+def files(bad, good):
+    return {"status": "files", "bad": bad, "good": good, "seeds": []}
+
+
 VICTIM = {"bearer": ["victim-secret-token"]}
-FIRE = "AEGIS has no Firebase tests yet"
 
 MANIFEST = {
     # access control and authentication
@@ -40,8 +44,6 @@ MANIFEST = {
     "exposed-files-base-path": wired(r"exposed:.*(\.env|\.bak|actuator|heapdump)|dirlist", G("/api/v1/items")),
     "rate-limit-missing": wired(r"ratelimit:login", P("/login", "username", "password"), P("/reset-password", "email"), P("/verify-otp", "code")),
     "response-sensitive-data-exposure": wired(r"api:sensitive|sensitive", G("/users/1"), G("/config")),
-    "openapi-response-conformance": no("AEGIS does not compare answers with the API description field by field"),
-    "openapi-insecure-spec": manual("a set of documents, not a running server"),
     "strong-api-key": {"status": "control", "seeds": [G("/")]},
     "strong-http-basic": {"status": "control", "seeds": [G("/")]},
     "jwt-strong-eddsa-key": {"status": "control", "seeds": [G("/")], "bearer": ["jwt"]},
@@ -72,17 +74,10 @@ MANIFEST = {
     "proxy-open-ssrf": wired(r"ssrf:probe", G("/fetch", "url")),
     "proxy-security-headers": wired(r"hdr:(clickjacking|x-content-type-options|referrer-policy)|disc:", G("/")),
     "proxy-cache-deception": wired(r"cache:deception", G("/account"), **VICTIM),
-    "proxy-template-injection": no("the template language of this proxy cannot do sums, so AEGIS' harmless 'does 3 x 13 become 39' question has no effect"),
-    "proxy-rate-limit-bypass": no("AEGIS tests for a missing limit, not for one that a header can reset"),
-    "proxy-http2-authority-spoofing": no("AEGIS speaks HTTP/1.1 only"),
     "proxy-request-smuggling": wired(r"smuggling:", G("/")),
-    "proxy-waf-bypass": no("compares filter behaviour, which AEGIS does not do"),
-    "proxy-config-static-analysis": manual("sample configuration files, not a running server"),
     "proxy-tls-misconfiguration": wired(r"tls:(accepts|legacy|weak)", scheme="https"),
     "tls-certificate-misconfiguration": wired(r"tls:expired", scheme="https"),
     "tls-http-accepted": wired(r"tls:(no-redirect|no-https)"),
-    "tls-known-cves": no("AEGIS checks protocol versions and certificates, not Heartbleed-style handshake flaws (the optional testssl adapter does)"),
-    "tls-weak-dh": no("AEGIS does not measure Diffie-Hellman group sizes (the optional testssl adapter does)"),
     # caches
     "cache-deception-static-extension": wired(r"cache:deception", G("/profile"), **VICTIM),
     "cache-deception-static-directory": wired(r"cache:deception", G("/account"), **VICTIM),
@@ -143,11 +138,28 @@ MANIFEST = {
     "jwt-issuer-not-validated": jwt(r"jwt:foreign-accepted", foreign="other-issuer-jwt"),
     "jwt-issuer-confusion": wired(r"jwt:not-verified", G("/"), bearer=["jwt-issuer-b"]),
     # other services
-    **{f"firebase-{x}": no(FIRE) for x in ("auth-config", "firestore-rules", "functions-exposure", "hosting-misconfiguration", "remote-config-exposure", "rtdb-rules", "storage-rules")},
-    "grpc-misconfigurations": no("AEGIS does not speak gRPC"),
-    "websocket-misconfigurations": no("AEGIS does not open WebSockets"),
-    "llm-endpoint-misconfiguration": no("no tests for AI model endpoints"),
-    "mcp-server-misconfiguration": no("no tests for MCP servers"),
-    "oidc-authorization-server-posture": no("login provider settings are not reviewed"),
-    "webhook-signature-bypass": no("webhook signatures are not tested"),
+    "grpc-misconfigurations": wired(r"grpc:", grpc=True),
+    "websocket-misconfigurations": wired(r"ws:any-origin", G("/ws")),
+    "llm-endpoint-misconfiguration": wired(r"llm:", P("/v1/chat/completions", "model", "messages")),
+    "mcp-server-misconfiguration": wired(r"mcp:", P("/mcp")),
+    "oidc-authorization-server-posture": wired(r"oidc:weak"),
+    "webhook-signature-bypass": wired(r"webhook:signature", P("/webhooks/payments", "type", "amount")),
+    "openapi-response-conformance": wired(r"openapi:answers-differ", G("/openapi.json")),
+    "proxy-template-injection": wired(r"probe:ssti:header", G("/")),
+    "proxy-rate-limit-bypass": wired(r"ratelimit:header-reset", P("/api/login", "username", "password")),
+    "proxy-http2-authority-spoofing": wired(r"h2:two-names", G("/")),
+    "proxy-waf-bypass": wired(r"waf:", G("/search", "q")),
+    "tls-known-cves": wired(r"tls:(heartbleed|sslv2)", scheme="https"),
+    "tls-weak-dh": wired(r"tls:weak-dh", scheme="https", env=True),
+    # Firebase: `firebase` is the project data that every visitor's browser gets from such an app (the README prints it); `host` says where this imitation runs instead of Google's own addresses
+    "firebase-auth-config": wired(r"firebase:accounts-weak", firebase={"api_key": "AIzaChallenge"}),
+    "firebase-firestore-rules": wired(r"firebase:documents-open", firebase={"project": "demo-project"}),
+    "firebase-functions-exposure": wired(r"firebase:function-|cors:reflect", G("/functions/api"), P("/functions/api", "q"), P("/functions/createUser", "data"), firebase={"project": "demo-project"}),
+    "firebase-hosting-misconfiguration": wired(r"exposed:/?service-account|secret", G("/"), G("/__/firebase/init.json")),
+    "firebase-remote-config-exposure": wired(r"firebase:settings-secrets", firebase={"api_key": "AIzaChallenge", "app_id": "1:123456789012:web:abc", "sender_id": "123456789012"}),
+    "firebase-rtdb-rules": wired(r"firebase:database-open", firebase={"project": "demo-project", "database": "{base}"}),
+    "firebase-storage-rules": wired(r"firebase:files-open", firebase={"bucket": "demo-project.appspot.com"}),
+    # documents, not servers: AEGIS' document reader must report every file in the first list and none in the second
+    "openapi-insecure-spec": files("specs/vulnerable/*.yaml", "specs/fixed/*.yaml"),
+    "proxy-config-static-analysis": files("configs/*/vulnerable*", "configs/*/fixed*"),
 }

@@ -71,6 +71,7 @@ EXPOSED = [
     ("/.git/HEAD", r"^ref: refs/", "Exposed Git repository (HEAD)", "high", "Full source code and history can be downloaded."),
     ("/.svn/entries", r"^\d+\s*\n|dir\n", "Exposed Subversion metadata", "high", "Source code disclosure."),
     ("/.env", r"(?m)^[A-Z][A-Z0-9_]{2,}=", "Exposed .env file", "critical", "Typically holds DB passwords, API keys and app secrets."),
+    ("/service-account.json", r"\"private_key\"\s*:", "Google service-account key exposed", "critical", "Whoever has the file can act as the server in Google Cloud and Firebase."),
     ("/.DS_Store", r"Bud1", "Exposed .DS_Store file", "low", "Leaks directory/file names."),
     ("/phpinfo.php", r"phpinfo\(\)|PHP Version", "phpinfo() page exposed", "medium", "Discloses configuration, paths and environment."),
     ("/info.php", r"phpinfo\(\)|PHP Version", "phpinfo() page exposed", "medium", "Discloses configuration, paths and environment."),
@@ -220,6 +221,12 @@ class WebAuditor:
             except ScopeError as e:
                 self.checks.append(CheckRecord("scope", "recon", "error", f"refused: {e}"))
                 return self
+            if self.home is None and self.profile == "advanced":             # no HTTP/1.1 answer at all: perhaps a gRPC service
+                from . import services
+                self.findings += (fs := await services.grpc_only(self))
+                if fs:
+                    self.checks.append(CheckRecord("grpc", "api", "executed", "the target speaks only HTTP/2 (gRPC): the web page tests do not apply"))
+                    return self
             if self.home is None:
                 self.checks.append(CheckRecord("reachability", "recon", "error", "target unreachable"))
                 return self
@@ -263,6 +270,7 @@ class WebAuditor:
             steps.append(("library-flaws", "cve-detection", "advanced", self.check_knownflaws))
             steps.append(("proxy-cache", "access-control", "advanced", self.check_edge))
             if self.crawl_opts.get("enabled"):
+                steps.append(("web-services", "api", "advanced", self.check_services))
                 steps.append(("shared-cache", "access-control", "advanced", self.check_cache))
             if self.crawl_opts.get("js"):
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
@@ -434,6 +442,12 @@ class WebAuditor:
         fs, note = await cachelab.run(self)
         self.findings += fs
         self.details["shared-cache"] = note
+
+    async def check_services(self):
+        from . import services
+        fs, note = await services.run(self)
+        self.findings += fs
+        self.details["web-services"] = note
 
     async def check_first_answer(self):
         from . import cachelab
