@@ -49,6 +49,7 @@ def privileged(aud, label: str, username: str) -> bool:
 
 class Stateful:
     def __init__(self, aud, sources):
+        self.people: dict = {}                                         # form -> the accounts that were shown it
         self.aud = aud
         self.sources = sources                                    # [(label, client, CrawlResult)], anonymous included
         self.sessions = {k: v[0] for k, v in aud._auth.items()}
@@ -87,6 +88,7 @@ class Stateful:
         for f, who in seen.values():
             who.sort(key=lambda w: (w[0] == "anonymous", privileged(self.aud, w[0].replace("logged in as ", ""), "")))
             out.append((f, *who[0]))
+            self.people[id(f)] = [w for w in who if w[0] != "anonymous"][:3] or who[:1]
         return out[:16]
 
     async def submit(self, client, f, values: dict, plain: str, files=None):
@@ -462,12 +464,22 @@ class Stateful:
                              f"AEGIS uploaded an XML file with a harmless internal entity in '{fld}' ({label}); the site showed the expanded text.",
                              "A crafted file can make the server read its own files or call internal addresses.", "Switch off DTDs and external entities in the XML parser.", ["CWE-611"])
                     break
+            for label, cl in self.people.get(id(f), [(label, cl)]):       # some accounts are shown a form that only works for others
+                if await self._svg(f, label, cl, fld, key, path):
+                    break
+            if re.search(r"(?i)archive|zip|tar|extract|backup|bundle", path + fld):
+                self.add(f"inconclusive:archive:{path}", f"{path} unpacks archives: file names inside them could not be tested safely", "info", key,
+                         "The form accepts an archive. Proving that '../' names or links escape the folder would mean writing a file on the server, which AEGIS does not do.",
+                         "If names are not checked, a crafted archive overwrites files outside the target folder.", "By hand, on a throw-away copy: unpack an archive with a '../' entry. In code, refuse absolute paths, '..' and links (Python: tarfile filter='data').", ["CWE-22"], MANUAL, "low")
+
+    async def _svg(self, f, label, cl, fld, key, path) -> bool:
+        for head in ('<?xml version="1.0" encoding="UTF-8"?>\n', ""):    # some servers only recognise the picture type with, some only without the first line
             mk = "aeg" + secrets.token_hex(4)
-            svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script>/*{mk}*/</script></svg>'
+            svg = head + f'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script>/*{mk}*/</script></svg>'
             r = await self.submit(cl, f, {}, "aeg" + secrets.token_hex(2), {fld: ("aegis.svg", svg.encode(), "image/svg+xml")})
             page = await self.req(cl, f.get("page") or key)
             links = {urljoin(key, m) for shown in (r, page) if shown is not None for m in re.findall(r"[\"'(]([^\"'()\s<>]+\.svg)\b", shown.text[:400_000].replace("\\/", "/"))}
-            for u in sorted(links)[:6]:
+            for u in sorted(links, reverse=True)[:6]:
                 if urlparse(u).hostname != urlparse(self.aud.base).hostname:
                     continue
                 g = await self.req(cl, u)
@@ -475,11 +487,8 @@ class Stateful:
                     self.add(f"probe:stored:svg:{path}:{fld}", f"Uploaded SVG pictures keep their scripts (stored XSS) at {path}", "high", u,
                              f"AEGIS uploaded a small SVG containing an empty script with its own marker ({label}); the site serves it back unchanged as a picture that browsers run.",
                              "Someone who opens the picture's address runs the attacker's script inside your site.", "Convert uploads to PNG/JPEG or clean SVGs, and serve uploads from a separate domain or as downloads.", ["CWE-79", "CWE-434"], CONF, "high")
-                    break
-            if re.search(r"(?i)archive|zip|tar|extract|backup|bundle", path + fld):
-                self.add(f"inconclusive:archive:{path}", f"{path} unpacks archives: file names inside them could not be tested safely", "info", key,
-                         "The form accepts an archive. Proving that '../' names or links escape the folder would mean writing a file on the server, which AEGIS does not do.",
-                         "If names are not checked, a crafted archive overwrites files outside the target folder.", "By hand, on a throw-away copy: unpack an archive with a '../' entry. In code, refuse absolute paths, '..' and links (Python: tarfile filter='data').", ["CWE-22"], MANUAL, "low")
+                    return True
+        return False
 
     # ---------------------------------------------------------------- 8: object decoders
     async def decoders(self):
@@ -633,6 +642,35 @@ def mine_scripts(res, base: str, texts: list[tuple[str, str]], cap: int = 60) ->
                 else:
                     res.post_endpoints.add(url)
                 n += 1
+    for page, code in texts:                                       # pages that only a script opens
+        for to in crawler.SCRIPT_JUMP.findall(code):
+            url = urljoin(page, to)
+            if not crawler.UNSAFE_URL.search(url) and url not in res.pages and len(res.param_urls) < 400:
+                res.param_urls[url] = page
+                if "?" not in url:
+                    res.api_urls.add(url)
+    return n + built_forms(res, base, texts)
+
+
+def built_forms(res, base: str, texts: list[tuple[str, str]]) -> int:
+    """Forms that a script puts together itself: f = document.createElement('form'); f.method = 'POST'; input.name = 'sort'; ... Read only, nothing is sent here."""
+    n = 0
+    for page, code in texts:
+        for m in re.finditer(r"""(\w+)\s*=\s*document\.createElement\(\s*["']form["']\s*\)""", code):
+            part, v = code[m.end():m.end() + 4000], re.escape(m.group(1))
+            part = re.split(r"\b" + v + r"\.submit\(", part)[0]
+            how = re.search(r"\b" + v + r"""\.(?:method\s*=\s*|setAttribute\(\s*["']method["']\s*,\s*)["'](\w+)""", part)
+            to = re.search(r"\b" + v + r"""\.(?:action\s*=\s*|setAttribute\(\s*["']action["']\s*,\s*)["'`]([^"'`$]+)""", part)
+            names = list(dict.fromkeys(re.findall(r"""\.name\s*=\s*["']([\w\[\]-]{1,40})["']|setAttribute\(\s*["']name["']\s*,\s*["']([\w\[\]-]{1,40})""", part)))
+            names = [a or b for a, b in names]
+            url = urljoin(page, to.group(1) if to else page).split("#")[0]
+            method = how.group(1).lower() if how else "get"
+            if not names or urlparse(url).hostname != urlparse(base).hostname or crawler.UNSAFE_URL.search(url) or method not in ("get", "post"):
+                continue
+            if any(f["action_url"] == url and {x["name"] for x in f["inputs"]} >= set(names) for f in res.forms):
+                continue
+            res.forms.append({"method": method, "action": url, "action_url": url, "page": "", "id": "seed", "inputs": [{"name": k, "type": "text", "value": "", "autocomplete": ""} for k in names]})
+            n += 1
     return n
 
 

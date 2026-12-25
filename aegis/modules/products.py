@@ -21,7 +21,7 @@ from .probes import PASSWD
 from .stateful import SKIP_FIELD, TEXTY, Stateful
 
 MAX_PLACES = 26
-SIGNS = [("tomcat", r"Apache Tomcat[/ ]?(\d+\.\d+\.\d+)?"), ("phpmyadmin", r"phpMyAdmin|pma_username"), ("phpliteadmin", r"phpLiteAdmin(?:[\s\S]{0,400}?v?(\d+\.\d+\.\d+(?:\.\d+)?))?"), ("mailhog", r"<title>MailHog|ng-app=\"mailhogApp\""),
+SIGNS = [("tomcat", r"Apache Tomcat[/ ]?(\d+\.\d+\.\d+)?"), ("phpmyadmin", r"phpMyAdmin|pma_username"), ("phpliteadmin", r"phpLiteAdmin(?:[\s\S]{0,3000}?\bv(\d+\.\d+\.\d+(?:\.\d+)?))?"), ("mailhog", r"<title>MailHog|ng-app=\"mailhogApp\""),
          ("struts", r"(?i)struts")]
 # program -> [(first version, last affected version, CVE, text, class, severity)]: public advisories of the makers, compared with the version that the program shows
 KNOWN = {

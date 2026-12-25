@@ -40,7 +40,7 @@ MANIFEST = {
     "auth-unauthenticated-endpoint": wired(r"access:api-anon", G("/account")),
     "bola-bfla-two-identities": wired(r"access:(bola|bfla|api-cross|write-bola)", G("/openapi.json"), G("/orders/{id}"), G("/admin/users"), bearer=["token-user-a", "token-user-b", "token-admin"]),
     "mass-assignment-readonly": wired(r"access:mass-assignment", G("/openapi.json"), P("/users", "name", "email"), G("/users/{id}")),
-    "discoverable": wired(r"api:openapi-public"),
+    "discoverable": wired(r"api:openapi-public|exposed:/openapi"),
     "exposed-files-base-path": wired(r"exposed:.*(\.env|\.bak|actuator|heapdump)|dirlist", G("/api/v1/items")),
     "rate-limit-missing": wired(r"ratelimit:login", P("/login", "username", "password"), P("/reset-password", "email"), P("/verify-otp", "code")),
     "response-sensitive-data-exposure": wired(r"api:sensitive|sensitive", G("/users/1"), G("/config")),

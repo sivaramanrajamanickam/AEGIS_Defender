@@ -124,7 +124,9 @@ class _Listener:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
                 so.connect(("192.0.2.1", 9))                  # no packet is sent; this only selects the outgoing interface
-                out.append(so.getsockname()[0])
+                mine = so.getsockname()[0]
+                if re.match(r"10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.", mine):      # a site that refuses internal addresses may rightly open a public one: that would prove nothing
+                    out.append(mine)
         except OSError:
             pass
         out.append("172.17.0.1")

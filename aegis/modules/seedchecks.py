@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from ..models import Finding, Verification as V
 from ..scope import ScopeError
-from . import apiexpo
+from . import apiexpo, crawler
 
 CONF, LIKELY = V.CONFIRMED.value, V.LIKELY.value
 RL_HEADERS = ("retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "ratelimit-limit", "ratelimit-remaining", "x-rate-limit-limit")
@@ -307,21 +307,51 @@ ACTION_NAMES = re.compile(r"(?i)^(action|op|do|cmd|mode|method|fn|func|act|what|
 READ_VERBS = ["secrets", "config", "configuration", "debug", "info", "env", "settings", "keys", "users", "status", "version", "dump", "admin", "list"]
 
 
+NOT_READ = re.compile(r"(?i)(^|[_-])(add|create|delete|remove|update|edit|save|set|reset|drop|send|import|upload|pay|buy|order|clear|run|exec|install|register|login|logout)([_-]|$)|^(add|create|delete|remove|update|save)[A-Z]")
+
+
+def is_json(r) -> bool:
+    return r is not None and ("json" in r.headers.get("content-type", "") or r.text.lstrip()[:1] in "{[" and bool(r.text.strip()))
+
+
+def offered_words(text: str) -> list[str]:
+    """Words that an error message lists as allowed: {"available_actions": ["products", "config"]} or 'action must be one of: list, show'."""
+    m = re.search(r"""(?i)["'](?:available|allowed|valid|supported|possible|known|accepted)_?\w*["']\s*:\s*\[([^\]]{3,600})\]""", text[:20_000])
+    if m:
+        return re.findall(r"""["']([A-Za-z][\w.-]{1,40})["']""", m.group(1))[:20]
+    m = re.search(r"(?i)(?:must be one of|allowed values(?: are)?|valid (?:values|actions|options)(?: are)?|choose from|expected one of)\W{0,4}([\w ,'\"|/-]{5,300})", text[:20_000])
+    return [w for w in re.findall(r"[A-Za-z][\w-]{1,40}", m.group(1)) if w.lower() not in ("and", "or", "the")][:20] if m else []
+
+
 async def action_verbs(aud, client, res) -> list[Finding]:
     """API-like pages with an 'action' style parameter: try harmless READ verbs only (no create/delete/update words) and look for secrets in the answer."""
     out = []
-    for base, names in list(res.params.items()):
-        k = base.split("?")[0]
-        if "action" not in {n.lower() for n in names} and not any(ACTION_NAMES.match(n) for n in names):
+    todo = [(b.split("?")[0], next(n for n in names if ACTION_NAMES.match(n))) for b, names in list(res.params.items()) if any(ACTION_NAMES.match(n) for n in names)]
+    have = {k for k, _ in todo}
+    for u in [u for u in [*res.pages, *sorted(res.api_urls)] if "?" not in u and u not in have and not crawler.UNSAFE_URL.search(u)][:60]:
+        plain = await aud.get(u, client=client)                      # one address with many functions: a nonsense word in 'action' changes the answer
+        if plain is None or plain.status_code >= 500 or not is_json(plain):
             continue
-        nm = next(n for n in names if ACTION_NAMES.match(n))
-        for verb in READ_VERBS:
+        for nm in ("action", "op", "method", "cmd"):
+            odd = await aud.get(f"{u}?{nm}=aegis-nonsense", client=client)
+            if odd is not None and is_json(odd) and len(odd.text) < 3000 and odd.text != plain.text and (offered_words(odd.text) or re.search(r"(?i)(invalid|unknown|unsupported)\W+(action|op|method|command)", odd.text)):
+                todo.append((u, nm))
+                break
+    for k, nm in todo[:12]:
+        odd = await aud.get(f"{k}?{nm}=aegis-nonsense", client=client)
+        offered = offered_words(odd.text) if odd is not None else []   # the error message itself names the functions that exist
+        for verb in [v for v in dict.fromkeys(offered + READ_VERBS) if not crawler.UNSAFE_URL.search("/" + v) and not NOT_READ.search(v)][:24]:
             r = await aud.get(f"{k}?{nm}={verb}", client=client)
             if r is None or r.status_code != 200:
                 continue
             body = r.text[:100_000]
             if "json" in r.headers.get("content-type", "") or body.lstrip().startswith(("{", "[")):
-                if apiexpo.SENSITIVE_KEY.search(body) or re.search(r"(?i)\"(db_?(pass|user|host)|secret|api_?key|private_?key|jwt)", body):
+                if odd is not None and (body == odd.text or offered_words(body)):
+                    continue                                          # the error text again: it may well contain the word 'secrets'
+                from .deep import Deep
+                gives = Deep.gives_away(r)
+                keyed = re.search(r"(?i)\"(db_?(pass\w*|user|host)|\w*secret\w*|\w*api_?key|private_?key|jwt\w*)\"\s*:\s*\"[^\"]{4,}", body)
+                if (gives and "error page" not in gives) or keyed:
                     out.append(_mk(aud, f"{urlparse(k).path}?{nm}={verb} returns secrets or configuration without signing in", "high", f"{k}?{nm}={verb}", f"api:sensitive:{urlparse(k).path}:{nm}={verb}",
                                    f"GET {urlparse(k).path}?{nm}={verb} -> 200 JSON containing secret-looking fields (values not stored).", conf="medium", ver=LIKELY, cwe=["CWE-200", "CWE-306"], cat="api-exposure",
                                    impact="Keys, passwords or internal settings are readable by anyone.", fix="Remove the debug/config actions from production or require an administrator session; never return secret values."))
@@ -354,7 +384,15 @@ async def known_cves(aud, client, res) -> list[Finding]:
         other = await aud.get(host + pth.replace("eval-stdin", "aeg-" + secrets.token_hex(3)), client=client)
         if other is not None and r is not None and other.status_code == r.status_code:
             continue                                                  # a made-up file next to it answers the same: this proves nothing
-        if r is not None and r.status_code in (200, 500) and "html" not in r.headers.get("content-type", "") and len(r.text) < 2000 and r.status_code != 404:
+        if r is not None and r.status_code == 200 and aud.auth_cfg and aud.auth_cfg.write_approved:
+            x, y = secrets.randbelow(800) + 100, secrets.randbelow(800) + 100
+            done = await aud.get(host + pth, method="POST", client=client, content=f"<?php echo {x}*{y};")
+            if done is not None and done.text.strip() == str(x * y):
+                out.append(_mk(aud, f"PHPUnit's test runner runs any program text that a visitor sends ({cve})", sev, host + pth, f"kev-test:{cve}",
+                               f"AEGIS sent one line that multiplies {x} by {y}; the answer was the result. Nothing else was run.", cwe=["CWE-94"], cat="cve-detection",
+                               impact="Full takeover of the server. This flaw is on CISA's list of flaws that attackers really use.", fix="Delete the vendor/phpunit folder from the live site, block /vendor in the web server, then look for signs that somebody was there before you."))
+                continue
+        if r is not None and r.status_code in (200, 500) and ("html" not in r.headers.get("content-type", "") or not r.text.strip()) and len(r.text) < 2000:
             out.append(_mk(aud, name + f" ({cve})", sev, host + pth, f"cve:{cve}", f"GET {pth} -> HTTP {r.status_code} (the file exists and is executable by the web server; nothing was sent to it).",
                            conf="medium", ver=LIKELY, cwe=["CWE-94"], cat="vulnerable-component", impact="Old PHPUnit versions run any PHP code sent to this file: full takeover.", fix="Delete the vendor/phpunit folder from production (install dev dependencies only on developer machines) or block /vendor in the web server."))
     return out

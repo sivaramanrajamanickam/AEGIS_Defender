@@ -70,6 +70,49 @@ def _candidate_urls(res) -> list[str]:
     return out
 
 
+def form_links(res) -> dict[str, tuple]:
+    """Addresses behind GET forms that carry a fixed record number (an export button, say): full address -> (path, the number)."""
+    out = {}
+    for f in res.forms:
+        if f["method"] != "get" or crawler.UNSAFE_URL.search(f["action_url"]):
+            continue
+        ids = [(x["name"], x["value"]) for x in f["inputs"] if x.get("type") == "hidden" and re.search(r"(?i)(^|_)id$", x["name"] or "") and re.fullmatch(r"\d{1,12}", x.get("value") or "")]
+        if ids:
+            rest = {x["name"]: x.get("value") or (x.get("options") or [""])[0] for x in f["inputs"] if x["name"] and x.get("type") not in ("submit", "button")}
+            base = f["action_url"].split("?")[0]
+            out[base + "?" + urlencode({k: v for k, v in {**rest, **dict(ids)}.items() if v})] = (urlparse(base).path, ids[0][1])
+    return out
+
+
+async def form_cross_account(aud, sessions: dict, results: dict) -> list[Finding]:
+    """A's page has a button that fetches A's record; B was never offered that number. Does B get the same file?"""
+    from .stateful import _name_of, privileged
+    out, done = [], set()
+    links = {lb: form_links(results[lb]) for lb in sessions}
+    for a in sessions:
+        for b in sessions:
+            if a == b or privileged(aud, b, _name_of(sessions, b)):
+                continue
+            offered = {v for v in links[b].values()}
+            for u, (path, num) in list(links[a].items())[:12]:
+                if (path, num) in offered or (path, b) in done or len(done) > 20:
+                    continue
+                mine, other = await aud.get(u, client=sessions[a].client), await aud.get(u, client=sessions[b].client)
+                if not _body_ok(mine) or not _body_ok(other) or len(mine.content) < 40 or _kind(mine) != _kind(other) or not auth._similar(mine.text, other.text):
+                    continue
+                far = await aud.get(re.sub(r"=%s(?=&|$)" % num, "=" + FAR_ID, u), client=sessions[b].client)
+                if _body_ok(far) and auth._similar(far.text, other.text):
+                    continue                                          # the number changes nothing: not a record
+                done.add((path, b))
+                out.append(Finding(title=f"Account '{b}' can fetch a record of '{a}' through {path}", category="access-control", severity="high", asset=aud.host, source="aegis-access", url=u,
+                                   rule_id=f"access:form-cross:{a}>{b}:{path}", confidence="medium", verification=V.LIKELY.value, cwe=["CWE-639", "CWE-862"],
+                                   evidence=f"A button on a page of '{a}' fetches record {num}. '{b}' was never offered that number, but the same address gave '{b}' the same {_kind(other)} answer ({len(other.content)} bytes); a number that cannot exist did not. The content is not stored.",
+                                   impact="Any signed-in user can fetch other people's records by counting through the numbers.",
+                                   remediation="Look the record up together with the signed-in user (WHERE id = ? AND the user is a member), and answer 404 otherwise.",
+                                   description="If both accounts belong to the same group, sharing can be intended: check that first."))
+    return out
+
+
 async def bola_neighbours(aud, label: str, s, res, cap: int = 25) -> list[Finding]:
     """Signed in as ONE account: does the id in the URL decide which record I get? Fetch the neighbouring id with the same session."""
     man = (aud.auth_cfg.manifest or {}) if aud.auth_cfg else {}

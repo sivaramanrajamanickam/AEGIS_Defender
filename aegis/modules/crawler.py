@@ -19,7 +19,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlparse, urlunparse, parse_qsl
+from urllib.parse import urljoin, urlparse, urlunparse, parse_qsl, urlencode
 
 from ..models import Finding, Verification as V
 from ..scope import ScopeError
@@ -124,6 +124,9 @@ class _Parser(HTMLParser):
 
     def handle_comment(self, data):
         self.comments.append(data)
+
+
+SCRIPT_JUMP = re.compile(r"""\blocation(?:\.href)?\s*=\s*["'`](/[\w./?=&%-]{1,160})(?=["'`#])""")      # location.href = '/page'  or  '/page#' + something
 
 
 def parse_html(text: str) -> _Parser:
@@ -299,6 +302,9 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
             f = dict(f)
             f["page"], f["action_url"] = url, normalise(urljoin(url, f["action"] or url))
             res.forms.append(f)
+            pick = [x for x in f["inputs"] if x["type"] == "select" and x.get("options")]
+            if f["method"] == "get" and pick and depth < max_depth and all(x["type"] in ("select", "hidden", "submit", "button") for x in f["inputs"]):      # a drop-down that opens a page: choose its first entry, as a visitor would
+                enqueue(f["action_url"].split("?")[0] + "?" + urlencode({x["name"]: x["options"][0] if x["type"] == "select" and x.get("options") else x.get("value", "") for x in f["inputs"] if x["type"] in ("select", "hidden")}), depth + 1)
         if r.is_redirect and r.headers.get("location"):
             enqueue(urljoin(url, r.headers["location"]), depth + 1)
         for m in p.media + (p.links if depth >= max_depth else []):    # not fetched as pages, but their parameters are tested
@@ -310,7 +316,7 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
             if p.links:
                 res.skipped["beyond depth limit"] += len(p.links)
             continue
-        for ln in p.links:
+        for ln in p.links + [m for m in SCRIPT_JUMP.findall(text) if "?" not in m][:20]:
             if ln.startswith(("mailto:", "tel:", "javascript:", "#", "data:")):
                 continue
             enqueue(ln, depth + 1)

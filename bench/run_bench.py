@@ -217,46 +217,46 @@ def signup(base, path, login="") -> list[Account]:
 
 def nua1(base):
     # two ordinary users from the lab's own seed file (a throw-away container); the README publishes no account for this lab
-    return AuthConfig([Account("sarah", "sarah_dev", "password123"), Account("mike", "mike_cloud", "password123")], base + "/login", "form", write_approved=True), _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (post view, path parameter)", r"probe:sqli:/post"), ("reflected XSS", r"probe:reflect"), ("stored XSS", r"probe:stored"),
-        ("SSTI (preview)", r"probe:ssti:/preview"), ("SSTI (404 page)", r"probe:ssti:.*message"), ("IDOR (draft posts)", r"access:.*(post|draft)"), ("IDOR (preferences API)", r"access:.*preferences|bola.*preferences"),
-        ("XXE (import)", r"probe:xxe:/import"), ("XXE (RSS)", r"probe:xxe:.*rss|ssrf:probe:/rss"), ("path traversal (static)", r"probe:traversal:/static"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"),
-        ("git folder exposed", r"\.git"), ("debug page exposed", r"/admin/debug"), ("SSRF (webhook)", r"ssrf:probe:/api/webhook"), ("SSRF (image proxy)", r"ssrf:probe:/api/image-proxy"),
+    return AuthConfig([Account("sarah", "sarah_dev", "password123"), Account("mike", "mike_cloud", "password123")], base + "/login", "form", write_approved=True), _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (post view, path parameter)", r"probe:sqli:/post"), ("reflected XSS", r"probe:reflect:/search"), ("stored XSS", r"probe:stored:/post/"),
+        ("SSTI (preview)", r"probe:ssti:/preview"), ("SSTI (404 page)", r"probe:ssti:.*message"), ("IDOR (draft posts)", r"access:\S*(/drafts|preview)"), ("IDOR (preferences API)", r"access:.*/preferences"),
+        ("XXE (import)", r"probe:xxe:/import"), ("XXE (RSS)", r"probe:xxe:.*rss"), ("path traversal (static)", r"probe:traversal:/static"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"),
+        ("git folder exposed", r"exposed:/\.git"), ("debug page exposed", r"(exposed|api:sensitive|access):\S*/admin/debug"), ("SSRF (webhook)", r"ssrf:probe:/api/webhook"), ("SSRF (image proxy)", r"ssrf:probe:/api/image-proxy"),
         ("open redirect (link tracker)", r"probe:redirect:/redirect"), ("open redirect (OAuth callback)", r"probe:redirect:/oauth/callback"), ("MailHog CVE-2020-7129", r"CVE-2020-7129|product:mailhog:stored-html"), ("PHPMailer CVE-2017-5223", r"CVE-2017-5223")])
 
 
 def nua2(base):
     cfg = AuthConfig([Account("admin", "admin", "admin123")], base + "/admin/login", "form", write_approved=True)
-    return cfg, _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (login)", r"sqli-login:/admin/login|probe:sqli:/admin/login"), ("reflected XSS", r"probe:reflect:/search"), ("stored XSS (review)", r"probe:stored"),
+    return cfg, _nua([("SQLi (search)", r"probe:sqli:/search"), ("SQLi (login)", r"sqli-login:/admin/login|probe:sqli:/admin/login"), ("reflected XSS", r"probe:reflect:/search"), ("stored XSS (review)", r"probe:stored:/add_review"),
         ("SSTI (ticket)", r"probe:ssti:/(generate_)?ticket"), ("SSTI (synopsis preview)", r"probe:ssti:/admin/preview"), ("Tomcat PUT RCE CVE-2017-12615", r"CVE-2017-12615"), ("phpMyAdmin LFI CVE-2018-12613", r"CVE-2018-12613"),
         ("IDOR (booking)", r"access:.*booking|auth:cross:.*booking"), ("IDOR (ticket)", r"access:.*ticket|auth:cross:.*ticket"), ("XXE (import)", r"probe:xxe:/admin/import"), ("XXE (password reset)", r"probe:xxe:.*(reset|password)"),
-        ("path traversal (poster)", r"probe:traversal:/poster"), ("path traversal (logs)", r"probe:traversal:/admin/logs"), ("backup exposed", r"/backup"), ("Flask SECRET_KEY via /download", r"probe:traversal:/download"),
+        ("path traversal (poster)", r"probe:traversal:/poster"), ("path traversal (logs)", r"probe:traversal:/admin/logs"), ("backup exposed", r"exposed:\S*/backup"), ("Flask SECRET_KEY via /download", r"probe:traversal:/download"),
         ("SSRF (healthcheck)", r"ssrf:probe:/healthcheck"), ("SSRF (add poster)", r"ssrf:probe:/admin/addmovie"), ("open redirect (next)", r"probe:redirect:.*:next"), ("open redirect (contact return)", r"probe:redirect:/contact")])
 
 
 def nua3(base):
     cfg = AuthConfig([Account("admin", "admin", "adminpass")] + signup(base, "/register", "/auth/login"), base + "/auth/login", "form", write_approved=True)
-    return cfg, _nua([("SQLi (login)", r"sqli-login:/auth/login|probe:sqli:/auth/login"), ("SQLi (blind, time-based)", r"probe:sqli:/restaurants"), ("reflected XSS", r"probe:reflect:/search"), ("DOM XSS (feedback preview)", r"xss:runtime|domxss"),
-        ("SSTI (template eval)", r"probe:ssti:/admin/announcement"), ("SSTI (offer)", r"probe:ssti:/admin/offer"), ("IDOR (view order)", r"access:.*order|auth:cross:.*order"), ("IDOR (delete order)", r"access:.*order/delete|bfla"),
-        ("path traversal (receipt)", r"probe:traversal:/receipt/download"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"), ("debug API data exposure", r"/api/debug"), ("admin config exposure", r"/admin/config"),
+    return cfg, _nua([("SQLi (login)", r"sqli-login:/auth/login|probe:sqli:/auth/login"), ("SQLi (blind, time-based)", r"probe:sqli:/restaurants"), ("reflected XSS", r"probe:reflect:/search"), ("DOM XSS (feedback preview)", r"xss:runtime\S*/feedback/preview"),
+        ("SSTI (template eval)", r"probe:ssti:/admin/announcement"), ("SSTI (offer)", r"probe:ssti:/admin/offer"), ("IDOR (view order)", r"(access|auth:cross):\S*/order(?!/delete)"), ("IDOR (delete order)", r"access:\S*order/delete"),
+        ("path traversal (receipt)", r"probe:traversal:/receipt/download"), ("path traversal (admin logs)", r"probe:traversal:/admin/logs"), ("debug API data exposure", r"(exposed|api:sensitive|access):\S*/api/debug"), ("admin config exposure", r"(exposed|api:sensitive|access):\S*/admin/config(?!/import)"),
         ("SSRF (logo fetch)", r"ssrf:probe:/fetch/logo"), ("SSRF (admin fetch report)", r"ssrf:probe:/admin/fetch_report"), ("XXE (import xml)", r"probe:xxe:/import/xml"), ("XXE (admin import)", r"probe:xxe:/admin/import"),
-        ("open redirect", r"probe:redirect:/redirect"), ("open redirect (admin)", r"probe:redirect:/admin/redirect"), ("PyYAML deserialisation RCE", r"probe:deser"), ("phpLiteAdmin XSS", r"phpliteadmin")])
+        ("open redirect", r"probe:redirect:/redirect"), ("open redirect (admin)", r"probe:redirect:/admin/redirect"), ("PyYAML deserialisation RCE", r"probe:deser:/admin/config/import"), ("phpLiteAdmin XSS", r"(product|probe:(reflect|stored)|xss):\S*phpliteadmin")])
 
 
 def nua4(base):
-    return AuthConfig([], "", "form", write_approved=True), _nua([("SQLi (promo code)", r"probe:sqli:/promo"), ("SQLi (product Q&A)", r"probe:sqli:/product_qa"), ("stored XSS (review name)", r"probe:stored:/submit_review.*:name|probe:stored:/submit_review"), ("stored XSS (review comment)", r"probe:stored:/submit_review.*comment|probe:stored:/submit_review"),
+    return AuthConfig([], "", "form", write_approved=True), _nua([("SQLi (promo code)", r"probe:sqli:/promo"), ("SQLi (product Q&A)", r"probe:sqli:/product_qa"), ("stored XSS (review name)", r"probe:stored:/submit_review\S*:(author|name)"), ("stored XSS (review comment)", r"probe:stored:/submit_review\S*:comment"),
         ("SSTI (template editor)", r"probe:ssti:/template_preview"), ("SSTI (invoice generator)", r"probe:ssti:/invoice_generator"), ("IDOR (order tracking)", r"access:.*order_tracking|probe:idor.*order_tracking"), ("IDOR (guest wishlist)", r"access:.*wishlist"),
         ("XXE (RSS parser)", r"probe:xxe:/rss_parser"), ("XXE (product import)", r"probe:xxe:/export_products"), ("path traversal (download)", r"probe:traversal:/download"), ("path traversal (media view)", r"probe:traversal:/view_media"),
-        ("secrets API exposed", r"api\.php.*secrets|api:sensitive.*api\.php"), ("config API exposed", r"api\.php.*config|api:sensitive.*api\.php"), ("SSRF (link checker)", r"ssrf:probe:/check_link"), ("SSRF (price comparison)", r"ssrf:probe:/price_compare"),
+        ("secrets API exposed", r"api:sensitive:/api\.php:action=secrets"), ("config API exposed", r"api:sensitive:/api\.php:action=config\b"), ("SSRF (link checker)", r"ssrf:probe:/check_link"), ("SSRF (price comparison)", r"ssrf:probe:/price_compare"),
         ("open redirect (share track)", r"probe:redirect:/redirect"), ("open redirect (social share)", r"probe:redirect:/external_link"), ("Apache CVE-2021-41773", r"CVE-2021-41773"), ("Apache CVE-2021-42013", r"CVE-2021-42013")])
 
 
 def nua5(base):
     cfg = AuthConfig([Account("labuser", "labuser", "password"), Account("labadmin", "labadmin", "password")] + signup(base, "/register.php", "/login.php"), base + "/login.php", "form", write_approved=True)
-    return cfg, _nua([("SQLi (second-order, autocomplete)", r"probe:sqli:/activity"), ("SQLi (blind time-based, dashboard)", r"probe:sqli:/dashboard"), ("stored XSS (SVG upload)", r"probe:stored|svg"), ("reflected XSS (search)", r"probe:reflect:/projects"),
+    return cfg, _nua([("SQLi (second-order, autocomplete)", r"probe:sqli:/activity"), ("SQLi (blind time-based, dashboard)", r"probe:sqli:/dashboard"), ("stored XSS (SVG upload)", r"probe:stored\S*(svg|logo|upload)|upload:\S*svg|svg:"), ("reflected XSS (search)", r"probe:reflect:/projects\S*:search"),
         ("SSTI (export templates)", r"probe:ssti:/api/export_project"), ("SSTI (webhook templates)", r"probe:ssti:.*webhook"), ("Struts RCE CVE-2017-5638", r"CVE-2017-5638"), ("PHPUnit RCE CVE-2017-9841", r"CVE-2017-9841|eval-stdin"),
-        ("IDOR (comment deletion)", r"access:.*comment|bfla"), ("IDOR (project export)", r"access:.*export|auth:cross:.*export"), ("XXE (project import)", r"probe:xxe:.*import"), ("XXE (team import)", r"probe:xxe:.*team"),
-        ("path traversal (double encoding)", r"probe:traversal"), ("path traversal (prefix bypass)", r"probe:traversal"), ("SSRF (webhook URL)", r"ssrf:probe:.*webhook"), ("SSRF (feed import)", r"ssrf:probe:.*feed"),
-        ("open redirect", r"probe:redirect"), ("open redirect (logout)", r"probe:redirect:/logout"), ("backup exposed", r"backup"), ("API keys exposed", r"api:sensitive|apikey|api_key")])
+        ("IDOR (comment deletion)", r"access:\S*comment"), ("IDOR (project export)", r"(access|auth:cross):\S*/api/export_project"), ("XXE (project import)", r"probe:xxe:\S*import_project"), ("XXE (team import)", r"probe:xxe:\S*import_team"),
+        ("path traversal (double encoding)", r"probe:traversal:/api/download_attachment"), ("path traversal (prefix bypass)", r"probe:traversal:/api/export_file"), ("SSRF (webhook URL)", r"ssrf:probe:.*webhook"), ("SSRF (feed import)", r"ssrf:probe:.*feed"),
+        ("open redirect", r"probe:redirect:/redirect"), ("open redirect (logout)", r"probe:redirect:/logout"), ("backup exposed", r"exposed:/backup"), ("API keys exposed", r"(api:sensitive|exposed)\S*/admin/api\.json")])
 
 
 def main(kind, base):

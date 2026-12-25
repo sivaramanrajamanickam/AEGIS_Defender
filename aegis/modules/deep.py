@@ -42,6 +42,8 @@ JSON_SECRET = re.compile(r"""(?i)["'](password|passwd|pwd|secret\w*|\w*_secret|\
 PLACEHOLDER = re.compile(r"(?i)^(\*+|x+|your\w*|null|none|true|false|undefined|redacted|example|changeme|required|\W+)$|^[\[{<(]")
 DUMP = re.compile(r"(?i)-- (MySQL|MariaDB) dump|PostgreSQL database dump|CREATE TABLE[\s\S]{1,20000}?INSERT INTO")
 TRACE = re.compile(r"Traceback \(most recent call last\)|at [\w.$]+\([\w]+\.java:\d+\)|(?:Fatal|Parse) error</b>:|Whitelabel Error Page|Werkzeug Debugger")
+LOOKUP = re.compile(r"(?i)^(q|query|term|search\w*|keyword|prefix|text|s|find|lookup|name|title)$")
+SERVER_KEY = re.compile(r"(?i)api_?key|_secret|secret_?key|private_key|db_?pass|client_secret|smtp_pass")
 SETUP = set("database db_host db_name db_user dbname host hostname port php_version python_version server server_software document_root debug env environment admin_email config upload_path base_dir root_path extensions redis_url database_url smtp_host mail_host loaded_modules".split())
 SEARCH = re.compile(r"(?i)^(q|query|s|search|keyword|term|find|kw)$")
 PRIVATE = re.compile(r"(?i)/(my-?)?(drafts?|private|unpublished|confidential|hidden|inbox|messages?|invoices?|payslips?|medical|grades?|results?|preferences|api-?keys?)(/|$|\.)")
@@ -54,6 +56,7 @@ class Ear:
     def __init__(self):
         self.hits: list[str] = []
         self.docs: dict[str, tuple[str, str]] = {}
+        self.bodies: dict[str, str] = {}
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -66,7 +69,12 @@ class Ear:
                 self.end_headers()
                 self.wfile.write(body.encode())
 
-            do_POST = do_HEAD = do_GET
+            def do_POST(self):
+                size = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                outer.bodies[self.path.strip("/").split("?")[0]] = self.rfile.read(size).decode("utf-8", "replace")
+                self.do_GET()
+
+            do_HEAD = do_GET
 
             def log_message(self, *a):
                 pass
@@ -97,6 +105,7 @@ class Address:
     client: object = None
     base: object = None                                            # the ordinary answer
     raw: bool = False
+    caller: str = ""                                               # the field whose address the server really opened
 
     @property
     def path(self):
@@ -115,6 +124,7 @@ class Deep(Stateful):
         self.ear = Ear() if self.local else None
         self.known = {f.rule_id for f in aud.findings}
         self.token: dict = {}
+        self.asked: list = []                                          # addresses that named the value they miss
         self.sent = 0
 
     # ---------------------------------------------------------------- plumbing
@@ -280,7 +290,10 @@ class Deep(Stateful):
 
     # ---------------------------------------------------------------- the tests
     async def ssrf(self, a: Address, name: str):
-        if self.has("ssrf:probe", a.path, name) or not self.ear:
+        if not self.ear:
+            return
+        known = self.has("ssrf:probe", a.path, name)                 # found by an earlier step: only the questions that follow from it are open
+        if known and self.has("probe:xxe", a.path, name):
             return
         for mode in self.modes(a, name) + await self.existing(a, name):
             for addr in self.ear.addresses():
@@ -288,7 +301,10 @@ class Deep(Stateful):
                 r = await self.send(a, {**mode, name: f"http://{addr}:{self.ear.port}/{tok}"}, follow=False)
                 if tok not in self.ear.hits:
                     continue
-                self.ear.good = addr
+                self.ear.good, a.caller = addr, name
+                if known:
+                    await self.fetched_xml(a, name, mode, addr)
+                    return
                 shown = r is not None and f"aegis {tok}" in r.text[:400_000]
                 self.add(f"ssrf:probe:{a.path}:{name}", f"'{name}' makes the server fetch any address (SSRF)", "high", a.url,
                          f"AEGIS' own listener on this machine received a request caused by '{name}' ({a.label}{self.said(mode)}). " + ("The page also showed the fetched text." if shown else "The page did not show the fetched text."),
@@ -296,7 +312,20 @@ class Deep(Stateful):
                          "Fetch only addresses from a fixed allow-list, resolve the host first and refuse private, loopback and link-local ranges, and do not follow redirects.", ["CWE-918"], CONF, "high")
                 await self.fetched_xml(a, name, mode, addr)
                 return
-        await self.own_address(a, name)
+        if not known:
+            await self.own_address(a, name)
+
+    async def ssrf_as_anyone(self, a: Address, name: str, who: list):
+        """A form can be shown to everybody and work only for some (the owner of a group, say): other accounts get a try too."""
+        first = (a.label, a.client)
+        await self.ssrf(a, name)
+        for label, cl in [w for w in who if w[0] != first[0] and w[0] != "anonymous"][:3] if a.method == "POST" else []:
+            if self.has("ssrf:probe", a.path, name):
+                return                                                 # the account that worked stays chosen for the tests that follow
+            a.label, a.client = label, cl
+            await self.ssrf(a, name)
+        if not self.has("ssrf:probe", a.path, name):
+            a.label, a.client = first
 
     def real_names(self, a: Address) -> list[str]:
         """Names of things that exist, as the site shows them: headings and the texts of links that carry a number."""
@@ -376,15 +405,18 @@ class Deep(Stateful):
         for mode in self.modes(a, name):
             for syn in ("{{3*13}}", "${3*13}", "<%= 3*13 %>", "{3*13}", "#{3*13}"):
                 m1, m2 = secrets.token_hex(3), secrets.token_hex(3)
-                r = await self.send(a, {**mode, name: f"{m1}{syn}{m2}"})
+                tok = "aegis-" + secrets.token_hex(4)
+                sent_on = {a.caller: f"http://{self.ear.good}:{self.ear.port}/{tok}"} if self.ear and a.caller and a.caller != name else {}      # the server sends the text on: let it send it to AEGIS
+                r = await self.send(a, {**mode, **sent_on, name: f"{m1}{syn}{m2}"})
                 if r is None:
                     break
-                if f"{m1}39{m2}" in r.text[:600_000]:
+                there = self.ear.bodies.pop(tok, "") if sent_on else ""
+                if f"{m1}39{m2}" in r.text[:600_000] + there:
                     self.add(f"probe:ssti:{a.path}:{name}", f"'{name}' is evaluated by a template engine (server-side template injection)", "critical", a.url,
                              f"'{syn}' (arithmetic only) between two markers in '{name}' ({a.label}{self.said(mode)}) came back computed: the text is run as a template. Nothing else was sent.",
                              "Template injection normally leads to running any code on the server.", "Never build a template from request text; pass values as data to a fixed template.", ["CWE-1336", "CWE-94"], CONF, "high")
                     return
-                if syn == "{{3*13}}" and m1 not in r.text[:600_000]:
+                if syn == "{{3*13}}" and m1 not in r.text[:600_000] + there:
                     break                                             # the text does not come back in this mode at all: the other spellings would not show either
 
     async def sql(self, a: Address, name: str):
@@ -409,9 +441,17 @@ class Deep(Stateful):
                          f"'{name}' ({a.label}{self.said(mode)}): normal value HTTP {plain.status_code}, one single quote HTTP {one.status_code}, two single quotes HTTP {two.status_code}. In a database command two quotes are an ordinary character.",
                          "An attacker may read or change the database.", "Use parameterised queries / prepared statements.", ["CWE-89"])
                 return
+            if a.method == "GET" and LOOKUP.search(name) and plain.text.lstrip()[:1] in "{[" and plain.text.strip():        # a lookup that swallows its errors: only the clock can tell. The added condition is false, so nothing more is selected.
+                pause = [f"{own}%' OR (SELECT 0 FROM (SELECT SLEEP({n}))aeg)-- -" for n in (3, 0)]     # nosec B608 - text sent to the tested address, not a query of ours
+                if (t := await self.timed(a, {**mode, name: pause[0]})) >= 2.7 and await self.timed(a, {**mode, name: pause[1]}) < 1.2 and await self.timed(a, {**mode, name: pause[0]}) >= 2.7:
+                    self.add(f"probe:sqli:{a.path}:{name}", f"'{name}': SQL injection in a lookup that hides its errors (blind, time-based)", "high", a.url,
+                             f"A three-second database pause in '{name}' ({a.label}{self.said(mode)}) delayed the answer twice ({t:.1f} s); the same text with a pause of zero did not. No data was read.",
+                             "Attackers can read the whole database through the suggestion list.", "Use parameterised queries, for the text between the % signs as well.", ["CWE-89"], CONF, "high")
+                    return
             if not SORTISH.search(name):
                 continue
-            for bad, zero in (("(SELECT 1 FROM (SELECT SLEEP(3))aeg)", "(SELECT 1 FROM (SELECT SLEEP(0))aeg)"), (f"{own}' AND (SELECT 1 FROM (SELECT SLEEP(3))aeg)-- -", f"{own}' AND (SELECT 1 FROM (SELECT SLEEP(0))aeg)-- -"),
+            quoted = [own + f"' AND (SELECT 1 FROM (SELECT SLEEP({n}))aeg)-- -" for n in (3, 0)]     # nosec B608 - text sent to the tested form, not a query of ours
+            for bad, zero in (("(SELECT 1 FROM (SELECT SLEEP(3))aeg)", "(SELECT 1 FROM (SELECT SLEEP(0))aeg)"), tuple(quoted),
                               ("(SELECT 1 FROM pg_sleep(3))", "(SELECT 1 FROM pg_sleep(0))")):
                 slow = await self.timed(a, {**mode, name: bad})
                 if slow < 2.7:
@@ -597,40 +637,44 @@ class Deep(Stateful):
     # ---------------------------------------------------------------- sign-in, path parts, sign-out
     async def sign_in(self):
         """A sign-in form that accepts a database condition instead of a password. Compared with a wrong password in the same form."""
-        seen = set()
-        for _, _, res in self.sources:
-            for f in res.forms:
-                pw = [x["name"] for x in f["inputs"] if x["type"] == "password" and x["name"]]
-                path = urlparse(f["action_url"]).path
-                user = [x["name"] for x in f["inputs"] if x["name"] and x["type"] in TEXTY and not SKIP_FIELD.search(x["name"])]
-                if f["method"] != "post" or len(pw) != 1 or not user or len(user) > 2 or path in seen or self.has("probe:sqli-login", path) or re.search(r"(?i)regist|sign-?up|reset|join|forgot", path):
-                    continue
-                seen.add(path)
+        seen, forms = set(), [f for _, _, res in self.sources for f in res.forms]
+        entry = self.aud.auth_cfg.login_url if self.aud.auth_cfg else ""     # the address the operator gave: nobody links to an administrator's sign-in page
+        if entry:
+            async with auth._new_client(verify=not self.aud.auth_cfg.allow_invalid_tls) as c:
+                pg = await self.req(c, entry)
+            forms += [{**f, "page": entry, "action_url": urljoin(entry, f["action"] or entry)} for f in (crawler.parse_html(pg.text[:400_000]).forms if pg is not None else [])]
+        for f in forms:
+            pw = [x["name"] for x in f["inputs"] if x["type"] == "password" and x["name"]]
+            path = urlparse(f["action_url"]).path
+            user = [x["name"] for x in f["inputs"] if x["name"] and x["type"] in TEXTY and not SKIP_FIELD.search(x["name"])]
+            if f["method"] != "post" or len(pw) != 1 or not user or len(user) > 2 or path in seen or self.has("probe:sqli-login", path) or re.search(r"(?i)regist|sign-?up|reset|join|forgot", path):
+                continue
+            seen.add(path)
 
-                async def attempt(u, _f=f, _pw=pw[0], _user=user[0]):
-                    async with auth._new_client(verify=not (self.aud.auth_cfg and self.aud.auth_cfg.allow_invalid_tls)) as c:
-                        hidden = {}
-                        if _f.get("page"):
-                            pg = await self.req(c, _f["page"])
-                            for g in crawler.parse_html(pg.text[:400_000]).forms if pg is not None else []:
-                                if _pw in {x["name"] for x in g["inputs"]}:
-                                    hidden = {x["name"]: x["value"] for x in g["inputs"] if x["name"] and x.get("value")}
-                        return await self.req(c, _f["action_url"], "POST", data={**hidden, _user: u, _pw: "aegis-wrong"})
-                wrong = await attempt("aegis-nobody")
-                if wrong is None:
+            async def attempt(u, _f=f, _pw=pw[0], _user=user[0]):
+                async with auth._new_client(verify=not (self.aud.auth_cfg and self.aud.auth_cfg.allow_invalid_tls)) as c:
+                    hidden = {}
+                    if _f.get("page"):
+                        pg = await self.req(c, _f["page"])
+                        for g in crawler.parse_html(pg.text[:400_000]).forms if pg is not None else []:
+                            if _pw in {x["name"] for x in g["inputs"]}:
+                                hidden = {x["name"]: x["value"] for x in g["inputs"] if x["name"] and x.get("value")}
+                    return await self.req(c, _f["action_url"], "POST", data={**hidden, _user: u, _pw: "aegis-wrong"})
+            wrong = await attempt("aegis-nobody")
+            if wrong is None:
+                continue
+            for u in ("' OR '1'='1' -- ", "' OR 1=1 -- ", "admin' -- ", "admin'#", "' OR 1=1 LIMIT 1 -- ", "') OR 1=1 -- "):
+                r = await attempt(u)
+                if r is None:
                     continue
-                for u in ("' OR '1'='1' -- ", "' OR 1=1 -- ", "admin' -- ", "admin'#", "' OR 1=1 LIMIT 1 -- ", "') OR 1=1 -- "):
-                    r = await attempt(u)
-                    if r is None:
-                        continue
-                    if wrong.status_code < 500 and (m := SQL_ERR.search(r.text[:300_000])) and not SQL_ERR.search(wrong.text[:300_000]):
-                        self.add(f"probe:sqli:{path}:{user[0]}", f"The sign-in field '{user[0]}' triggers a database error (possible SQL injection)", "high", f["action_url"], f"A quote in '{user[0]}' made the page print a database error ({m.group(0)[:50]}).",
-                                 "An attacker may read the database or sign in without a password.", "Use parameterised queries.", ["CWE-89"])
-                    if r.status_code < 400 and not has_password(r.text) and str(r.url) != str(wrong.url) and not LOGINISH.search(str(r.url)) and (has_password(wrong.text) or wrong.status_code >= 400 or LOGINISH.search(str(wrong.url))):
-                        self.add(f"probe:sqli-login:{path}", "Sign-in can be bypassed with an injection payload (SQL)", "critical", f["action_url"],
-                                 f"A wrong password led back to the sign-in page. The text {u!r} as '{user[0]}' with the same wrong password opened {urlparse(str(r.url)).path}. No real account name or password was used.",
-                                 "Anyone can sign in as any user, administrators included, without a password.", "Use parameterised queries and compare password hashes in code.", ["CWE-89"], CONF, "high")
-                        break
+                if wrong.status_code < 500 and (m := SQL_ERR.search(r.text[:300_000])) and not SQL_ERR.search(wrong.text[:300_000]):
+                    self.add(f"probe:sqli:{path}:{user[0]}", f"The sign-in field '{user[0]}' triggers a database error (possible SQL injection)", "high", f["action_url"], f"A quote in '{user[0]}' made the page print a database error ({m.group(0)[:50]}).",
+                             "An attacker may read the database or sign in without a password.", "Use parameterised queries.", ["CWE-89"])
+                if r.status_code < 400 and not has_password(r.text) and str(r.url) != str(wrong.url) and not LOGINISH.search(str(r.url)) and (has_password(wrong.text) or wrong.status_code >= 400 or LOGINISH.search(str(wrong.url))):
+                    self.add(f"probe:sqli-login:{path}", "Sign-in can be bypassed with an injection payload (SQL)", "critical", f["action_url"],
+                             f"A wrong password led back to the sign-in page. The text {u!r} as '{user[0]}' with the same wrong password opened {urlparse(str(r.url)).path}. No real account name or password was used.",
+                             "Anyone can sign in as any user, administrators included, without a password.", "Use parameterised queries and compare password hashes in code.", ["CWE-89"], CONF, "high")
+                    break
 
     async def path_parts(self):
         """Numbers inside the address (/post/12) go into the same database queries as ?id=12; folders of pictures and scripts may hand out other files."""
@@ -679,9 +723,11 @@ class Deep(Stateful):
             for u in list(res.unsafe_seen):
                 u = u if isinstance(u, str) else str(u)
                 if re.search(r"(?i)log-?out|sign-?out", u):
-                    todo.setdefault(urljoin(self.aud.base + "/", u).split("?")[0], set()).update(dict(parse_qsl(urlparse(u).query)) or ("next",))
+                    todo.setdefault(urljoin(self.aud.base + "/", u).split("?")[0], set()).update(dict(parse_qsl(urlparse(u).query)))
         for u, names in list(todo.items())[:3]:
-            for name in sorted(names)[:4]:
+            for name in list(dict.fromkeys([*sorted(names)[:4], "next", "redirect", "url", "return", "returnTo", "return_url", "redirect_uri", "continue"])):
+                if self.has("probe:redirect", urlparse(u).path):
+                    break
                 async with auth._new_client(verify=not (self.aud.auth_cfg and self.aud.auth_cfg.allow_invalid_tls)) as c:
                     await self.redirects(Address("GET", u.split("?")[0], {name: ""}, label="anonymous", client=c), name)
 
@@ -745,8 +791,9 @@ class Deep(Stateful):
 
     async def open_data(self, a: Address):
         """The same address as a visitor without login, once per word the program knows, and once with a very long value."""
+        answer = None
         if a.method != "GET":
-            return
+            return answer
         anon = self.aud.client
         cases = [{}] + [{n: w} for n, ws in a.options.items() for w in ws if not NO_WORD.search(w)][:12] + [{n: "A" * 300} for n in list(a.fields)[:4]]
         for case in cases:
@@ -754,11 +801,13 @@ class Deep(Stateful):
             u = a.url.split("?")[0] + ("?" + q if q else "")
             r = await self.req(anon, u)
             what = self.gives_away(r) if not self.refused(r) else ""
+            answer = answer or r
             if what:
                 show = "".join(f"?{k}={v[:20]}" for k, v in case.items())
                 self.add(f"exposed:data:{a.path}{show}", f"{a.path}{show} gives any visitor {what}", "medium" if "error page" in what else "high", u[:300],
                          f"Opened without login: HTTP {r.status_code}, {len(r.content)} bytes, containing {what}. The values are not stored.", "Anyone on the internet can read it; keys and passwords open other systems.",
                          "Remove the page from the live site or ask for an administrator login; change every key that was visible.", ["CWE-200", "CWE-306"], CONF if "error page" not in what else LIKELY, "high", cat="exposure")
+        return answer
 
     async def plain_addresses(self):
         """Addresses without any input (a backup, a debug page) that the scan knows from links or from the source code."""
@@ -771,7 +820,28 @@ class Deep(Stateful):
                     continue
                 seen.add(p)
                 folder[fo] = folder.get(fo, 0) + 1
-                await self.open_data(Address("GET", u, {}))
+                r = await self.open_data(Address("GET", u, {}))
+                for label, cl, _ in self.sources[1:4] if self.refused(r) else []:
+                    r = await self.req(cl, u)
+                    if not self.refused(r):
+                        self.shown_to(u, label, r)
+                        break
+                else:
+                    label, cl = "anonymous", self.aud.client
+                for n in asked_names(r):
+                    self.asked.append((Address("GET", u, {n: "1"}, label=label, client=cl), [(label, cl)]))
+
+    def shown_to(self, u: str, label: str, r):
+        """A signed-in page that prints the program's own keys in full: whoever gets one administrator session also gets every other system."""
+        what = self.gives_away(r)
+        names = [n for n in re.findall(r"[\w-]+", what.split("named ", 1)[-1]) if SERVER_KEY.search(n)] if "named " in what else []
+        if not names:
+            return
+        p, chief = urlparse(u).path, self._priv(label)
+        self.add(f"exposed:keys-in-full:{p}", f"{p} shows the program's own keys in full to {'an administrator' if chief else 'an ordinary account'}", "medium" if chief else "high", u,
+                 f"Signed in as '{label.replace('logged in as ', '')}', the page printed values named {', '.join(names[:4])}. The values are not stored.",
+                 "One stolen session, or one script injection, gives away the keys of the payment, mail or login system as well.",
+                 "Never print a stored key again: show the last four characters and offer 'replace'. Keep keys in the server's environment or a secret store.", ["CWE-200", "CWE-522"], CONF, "medium", cat="exposure")
 
     # ---------------------------------------------------------------- run
     async def go(self):
@@ -781,6 +851,8 @@ class Deep(Stateful):
         await self.plain_addresses()
         await self.private_lists()
         names = 0
+        have = {(a.path, n) for a, _ in todo for n in a.fields}
+        todo += [(a, who) for a, who in self.asked if not any((a.path, n) in have for n in a.fields)][:20]
         for a, who in todo:
             await self.settle(a, who)
             await self.open_data(a)
@@ -790,7 +862,7 @@ class Deep(Stateful):
                 names += 1
                 fixed = bool(a.options.get(n))
                 if URLISH.search(n):
-                    await self.ssrf(a, n)
+                    await self.ssrf_as_anyone(a, n, who)
                 if GOISH.match(n):
                     await self.redirects(a, n)
                 if FILEISH.search(n) or re.search(r"\.\w{2,4}$", a.fields.get(n) or ""):
@@ -800,6 +872,22 @@ class Deep(Stateful):
                 await self.sql(a, n)
         await self.sign_out()
         return len(todo), names
+
+
+_NAME = r"""["'`]?([a-z][\w-]{1,24})["'`]?"""
+ASKED = [re.compile(r"(?i)" + _NAME + r"\s+(?:parameter|param|argument)\s+(?:is\s+)?(?:missing|required)\b"),
+         re.compile(r"(?i)\b(?:missing|no|provide|requires?)\s+(?:an?\s+|the\s+)?(?:required\s+)?" + _NAME + r"\s+(?:query\s+)?(?:parameter|param|argument)\b"),
+         re.compile(r"(?i)\b(?:parameter|param|argument)\b[\s:]*" + _NAME + r"\s+(?:is\s+)?(?:missing|required)\b"),
+         re.compile(r"(?i)\bmissing\s+(?:required\s+)?(?:parameter|param|argument)s?\s*:?\s*" + _NAME)]
+
+
+def asked_names(r) -> list[str]:
+    """The name of the missing value, when a short answer says it: 'Missing url parameter', 'file is required', {"error": "Missing parameter: id"}."""
+    if r is None or len(r.text) > 3000:
+        return []
+    t = re.sub(r"<[^>]+>", " ", html.unescape(r.text))
+    got = [x for rx in ASKED for x in rx.findall(t)]
+    return [n for n in dict.fromkeys(got) if n.lower() not in ("required", "query", "a", "the", "or", "invalid", "parameter", "is")][:3]
 
 
 def new_error(text: str, *others: str) -> bool:

@@ -221,7 +221,7 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
         return r is not None and (access._body_ok(r) or r.status_code == 204)
 
     from . import tokenlab
-    secret, disposable = aud.auth_cfg.token_secret, aud.auth_cfg.write_approved and (aud.auth_cfg.manifest or {}).get("disposable") is True
+    secret, disposable = getattr(aud.auth_cfg, "token_secret", ""), getattr(aud.auth_cfg, "write_approved", False) and (getattr(aud.auth_cfg, "manifest", None) or {}).get("disposable") is True
     first: list[Finding] = []
     if jwt and secret and disposable:
         async def post(url, tok, body):
@@ -248,7 +248,7 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
             open_to_all = open_to_all or url
             continue                                         # not reachable with the token, or it does not need one: nothing can be judged here
         first += [tokenlab.finding(aud, "foreign-accepted", label, url, "The operator supplied a token that the login provider issued for another service; this address answered normally to it, while it refuses a missing and a nonsense token.")
-                  for t in aud.auth_cfg.foreign_tokens[:3] if t and ok(await call(url, t))][:1]
+                  for t in getattr(aud.auth_cfg, "foreign_tokens", [])[:3] if t and ok(await call(url, t))][:1]
         if not jwt and token.count(".") == 4:
             fs, note = await tokenlab.encrypted(aud, label, url, token, call, ok)
             return first + fs, note

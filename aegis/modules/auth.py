@@ -230,6 +230,17 @@ async def _login_inner(aud, cfg: AuthConfig, acct: Account, known_forms: list[di
                 s.ok = True
                 s.detail = f"session token supplied by the operator; AEGIS did not perform a login. There is no home page, but {u} answered with it."
                 return s
+        if not s.ok and cfg.write_approved and (cfg.manifest or {}).get("disposable") is True:        # an API that only accepts orders: send one to the throw-away copy, with and without the token
+            for x in [x for x in (getattr(aud, "crawl_opts", None) or {}).get("seeds") or [] if str(x.get("method", "")).upper() == "POST"][:4]:
+                u = re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(x.get("path", "")))
+                u, body = u if u.startswith("http") else aud.base + "/" + u.lstrip("/"), {str(k): "1" for k in x.get("body") or x.get("params") or []}
+                async with _new_client(verify=not cfg.allow_invalid_tls) as bare:
+                    without = await aud.get(u, client=bare, method="POST", json=body)
+                mine = await aud.get(u, client=s.client, method="POST", json=body)
+                if without is not None and without.status_code in (401, 403) and mine is not None and mine.status_code < 400:
+                    s.ok = True
+                    s.detail = f"session token supplied by the operator; AEGIS did not perform a login. There is no page to open, but {urlparse(u).path} accepts a request with the token and refuses one without it."
+                    return s
         s.detail = ("session token supplied by the operator; AEGIS did not perform a login. " + ("Home page reachable with it." if s.ok else "Home page was not reachable with it."))
         if r is not None:
             _note_logout(s, r, aud.base + "/")

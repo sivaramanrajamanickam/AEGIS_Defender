@@ -53,6 +53,7 @@ async def run(aud, res, cookies: dict | None = None, cap: int = 20) -> tuple[lis
     cands = [aud.base + "/"] + [u for u, i in res.pages.items() if i.get("status") == 200 and "html" in i.get("ctype", "")] + [u for u in getattr(res, "param_urls", [])]
     risky = re.compile(r"location\.(?:hash|search|href)|URLSearchParams|document\.(?:referrer|write|URL)|innerHTML|outerHTML|insertAdjacentHTML|\beval\(|\.html\(")
     weight = {u: len(set(risky.findall(re.sub(r"(?s)<(?!script)[^>]*>", "", res.texts.get(u, ""))))) + 5 * ("location.hash" in res.texts.get(u, "")) for u in cands}
+    weight.update({u: 4 for u in getattr(res, "param_urls", {}) if u not in res.pages})      # known from a script only, never opened yet
     cands = cands[:1] + sorted(cands[1:], key=lambda u: -weight[u])                    # only so many pages fit in the time: first those whose own scripts read the address
     seen, urls = set(), []
     for u in cands:

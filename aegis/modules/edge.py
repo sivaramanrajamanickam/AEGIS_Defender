@@ -47,6 +47,15 @@ class Edge:
             for u in list(dict.fromkeys([k.split("?")[0] for k in known] + [base + g for g in GUESS]))[:20]:
                 p = urlparse(u).path
                 r = await self.req(cl, u)
+                if self.aud.host in ("127.0.0.1", "localhost", "::1") and access._body_ok(r) and re.search(r"(?i)intern|admin|private|manage|metrics|status|debug|actuator|local", p):
+                    for h in ("X-Forwarded-For", "X-Real-IP"):         # AEGIS runs on the same machine and is let in anyway: does a claimed outside address get refused?
+                        r2 = await self.req(cl, u, headers={h: "203.0.113.7"})
+                        again = await self.req(cl, u)
+                        if r2 is not None and r2.status_code in (401, 403) and access._body_ok(again):
+                            self.add(f"access:ip-spoof:{p}", f"{p}: the 'only from this server' rule believes a header that any visitor can write", "high", u,
+                                     f"Without the header the page opened for AEGIS, which runs on the same machine. With '{h}: 203.0.113.7' it was refused (HTTP {r2.status_code}). So the rule reads the header, and an outsider can write 127.0.0.1 there.",
+                                     "Outsiders can open pages meant for internal use only.", "Decide on the real connection address. Accept forwarding headers only from your own proxy, and let the proxy overwrite them.", ["CWE-290", "CWE-348"])
+                            break
                 if r is None or r.status_code not in (401, 403) or len(p) < 2:
                     continue
                 for h in ("X-Forwarded-For", "X-Real-IP", "Client-IP", "True-Client-IP"):

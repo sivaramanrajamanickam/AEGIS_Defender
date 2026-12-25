@@ -426,6 +426,7 @@ class WebAuditor:
                 pass                                          # advanced profile not authorised: test not run
         if len(self._auth) >= 2:
             self.findings += await access.api_cross_account(self, {k: v[0] for k, v in self._auth.items()}, {k: v[1] for k, v in self._auth.items()})
+            self.findings += await access.form_cross_account(self, {k: v[0] for k, v in self._auth.items()}, {k: v[1] for k, v in self._auth.items()})
         self.details["authenticated"] += " " + self.details.pop("access", "")
         if self.auth_cfg and self.auth_cfg.manifest and self._auth:
             from . import interaction_engine

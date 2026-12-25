@@ -212,7 +212,8 @@ def make_handler(st: State):
                 for u in re.findall(r'<!ENTITY \w+ SYSTEM "(http://(?:127\.0\.0\.1|172\.17\.0\.1)[^"]*)">', x):
                     self._open(u)
                 names = re.findall(r"<member>(?:(?!</member>).)*?<name>([^<]*)</name>", x, re.S)
-                said = "<ul>" + "".join(f"<li>{esc(re.sub(r'&(\w+);', lambda m: ent.get(m.group(1), ''), n))}</li>" for n in names[:20]) + "</ul>"
+                filled = [re.sub(r"&(\w+);", lambda m: ent.get(m.group(1), ""), n) for n in names[:20]]
+                said = "<ul>" + "".join(f"<li>{esc(n)}</li>" for n in filled) + "</ul>"
             self.out(200, _page("Import", box + said))
 
         def options(self, q, f, raw):
