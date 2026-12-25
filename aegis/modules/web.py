@@ -11,6 +11,8 @@ Findings are 'confirmed' only when AEGIS directly observed the condition
 from __future__ import annotations
 
 import asyncio
+import tempfile
+import os
 import hashlib
 import re
 import secrets
@@ -123,6 +125,21 @@ class CheckRecord:
     detail: str = ""
 
 
+def _read_cert(der: bytes | None) -> dict:
+    """Dates of a certificate that did not pass validation (Python only decodes trusted ones by itself)."""
+    if not der:
+        return {}
+    fd, name = tempfile.mkstemp(suffix=".pem")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(ssl.DER_cert_to_PEM_cert(der))
+        return ssl._ssl._test_decode_cert(name)
+    except (AttributeError, ssl.SSLError, OSError, ValueError):
+        return {}
+    finally:
+        os.unlink(name)
+
+
 class WebAuditor:
     def __init__(self, guard: ScopeGuard, base_url: str, profile: str = "passive", crawl: dict | None = None, auth_cfg=None):
         self.g, self.base, self.profile = guard, base_url.rstrip("/"), profile
@@ -218,6 +235,7 @@ class WebAuditor:
                 ("dns-email", "dns-email", "passive", self.check_dns),
                 ("crawl", "crawl", "active_safe", self.check_crawl),
                 ("cors", "cors", "active_safe", self.check_cors),
+                ("product-version", "tech-fingerprint", "active_safe", self.check_product),
                 ("exposed-files", "exposed-files", "active_safe", self.check_exposed),
                 ("http-methods", "http-methods", "active_safe", self.check_methods),
                 ("directory-listing", "exposed-files", "active_safe", self.check_dirlist),
@@ -500,7 +518,7 @@ class WebAuditor:
         m = re.search(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)', t, re.I)
         if m:
             tech.append("generator: " + m.group(1))
-        for label, rx in (("confluence version", r'<meta[^>]+name="ajs-version-number"[^>]+content="([\d.]+)"'), ("teamcity version", r"TeamCity(?:</a>)?\s+(?:Enterprise|Professional)?\s*(?:Version )?(\d{4}\.\d+(?:\.\d+)?)"),
+        for label, rx in (("confluence version", r'(?=[\s\S]*(?:confluence-|name="confluence|Confluence))<meta[^>]+name="ajs-version-number"[^>]+content="([\d.]+)"'), ("teamcity version", r"TeamCity(?:</a>)?\s+(?:Enterprise|Professional)?\s*(?:Version )?(\d{4}\.\d+(?:\.\d+)?)"),
                           ("grafana version", r'"buildInfo":\{[^}]*"version":"([\d.]+)')):
             m = re.search(rx, t)
             if m:
@@ -629,8 +647,8 @@ class WebAuditor:
                 return None, "unsupported-locally"
             try:
                 with socket.create_connection((host, port), timeout=8) as s:
-                    with ctx.wrap_socket(s, server_hostname=host) as ss:
-                        return ss, None
+                    with ctx.wrap_socket(s, server_hostname=host) as ss:        # read everything while the connection is open
+                        return {"cert": ss.getpeercert() or _read_cert(ss.getpeercert(binary_form=True)), "version": ss.version()}, None
             except ssl.SSLCertVerificationError as e:
                 return None, f"cert:{e.verify_message}"
             except Exception as e:
@@ -645,7 +663,7 @@ class WebAuditor:
                      impact="Browsers show warnings; users can be MITM'd.")
             ss, _ = await loop.run_in_executor(None, lambda: probe(verify=False))
         if ss:
-            cert = ss.getpeercert() or {}
+            cert = ss["cert"]
             if cert.get("notAfter"):
                 exp = ssl.cert_time_to_seconds(cert["notAfter"])
                 days = int((exp - time.time()) / 86400)
@@ -657,10 +675,9 @@ class WebAuditor:
                     self.add(title=f"TLS certificate expires in {days} days", category="tls", severity="medium", url=self.base,
                              evidence=f"notAfter={cert['notAfter']}", confidence="high", verification=CONF, rule_id="tls:expiring",
                              remediation="Renew now and automate renewal.")
-            if ss.version() in ("TLSv1", "TLSv1.1"):
-                self.add(title=f"Negotiated legacy protocol {ss.version()}", category="tls", severity="high", url=self.base,
-                         evidence=ss.version(), confidence="high", verification=CONF, rule_id="tls:legacy-negotiated")
-            ss.close()
+            if ss["version"] in ("TLSv1", "TLSv1.1"):
+                self.add(title=f"Negotiated legacy protocol {ss['version']}", category="tls", severity="high", url=self.base,
+                         evidence=ss["version"], confidence="high", verification=CONF, rule_id="tls:legacy-negotiated")
         # legacy protocol acceptance
         for label, ver in (("TLSv1.0", getattr(ssl.TLSVersion, "TLSv1", None)), ("TLSv1.1", getattr(ssl.TLSVersion, "TLSv1_1", None))):
             if ver is None:
@@ -672,7 +689,6 @@ class WebAuditor:
                          cwe=["CWE-326"], rule_id=f"tls:accepts-{label}",
                          remediation="Disable TLS 1.0/1.1; allow TLS 1.2 and 1.3 only.",
                          impact="Vulnerable to downgrade and protocol attacks; fails PCI-DSS.")
-                s2.close()
             elif e2 == "unsupported-locally":
                 self.checks.append(CheckRecord(f"tls-legacy-{label}", "tls", "skipped", "local OpenSSL cannot test this; use testssl.sh"))
 
@@ -897,6 +913,15 @@ class WebAuditor:
             r = await self.get(f"{self.base}/aegis-{secrets.token_hex(6)}")
             self._soft404 = (r.status_code, len(r.content)) if r else (404, 0)
         return self._soft404
+
+    async def check_product(self):
+        from .. import identify
+        seen = await identify.look(self.get, self.base)
+        if seen:
+            self.assets.append({"type": "http_service", "value": self.base, "status": self.home.status_code, "server": "", "tech": seen})
+            self.add(title=f"The site tells every visitor which product and version it runs: {', '.join(seen)}", category="info-disclosure", severity="info", url=self.base + "/", evidence=", ".join(seen), confidence="high",
+                     verification=INFO, rule_id="product:version", cwe=["CWE-200"], remediation="Keep the product up to date, and hide the version where the product allows it.")
+        self.details["product-version"] = ", ".join(seen) or f"none of {len({r[0] for r in identify.RULES})} well-known product pages answered"
 
     async def check_exposed(self):
         b_status, b_len = await self._baseline404()

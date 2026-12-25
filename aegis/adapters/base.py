@@ -106,7 +106,8 @@ class Adapter:
             res.raw = (raw + ("\n--- stderr ---\n" + errs if errs.strip() else "") + (("\n--- file ---\n" + file_text) if file_text else ""))[:2_000_000]
             if proc.returncode not in self.ok_codes:
                 res.status = "failed"
-                res.detail = f"exit code {proc.returncode}: {errs.strip()[:300]}"
+                told = [ln for ln in errs.strip().splitlines() if ln.strip() and "WARNING: sonic" not in ln]
+                res.detail = f"exit code {proc.returncode}: {' | '.join(told[-3:])[-300:]}"
                 return res
             try:
                 res.findings, res.assets = self.parse(raw, target, file_text)

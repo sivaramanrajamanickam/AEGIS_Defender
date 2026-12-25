@@ -78,24 +78,28 @@ class Edge:
                 if not access._body_ok(r):
                     continue
                 async with self.anon() as cl:
-                    if access._body_ok(await self.req(cl, u)):
-                        continue                                      # public page
+                    pub = await self.req(cl, u)
+                    if pub is not None and pub.status_code == 200 and auth._similar(pub.text, r.text):
+                        continue                                      # everybody sees the same: nothing private here
                     done += 1
-                    t = "aeg" + secrets.token_hex(3)
                     path = urlparse(u).path
-                    for v in (f"{path}/{t}.css", f"{path}.css", f"{path};{t}.css", f"{path}%0a{t}.css", f"{path}$/{t}.css", *[f"/{d}/..%{e}{path.lstrip(chr(47))}" for d in ("static", "assets") for e in ("2f", "252f")]):
-                        if access._body_ok(await self.req(cl, self.aud.base + v)):
-                            continue                                  # opens without login anyway: nothing private there
-                        mine = await self.req(s.client, self.aud.base + v)
+                    rest = path.lstrip("/")
+                    for shape in ("{p}/{t}.{x}", "{p}.{x}", "{p};{t}.{x}", "{p}%0a{t}.{x}", "{p}%00{t}.{x}", "{p}${t}.{x}", "/static/{t}/..%2f..%2f{r}", "/assets/{t}/..%2f..%2f{r}", "/static/..%2f{r}", "/static/..%252f{r}", "/static/{t}/../../{r}"):
+                        v, other = (shape.format(p=path, r=rest, t="aeg" + secrets.token_hex(3), x=x) for x in ("css", "js"))
+                        mine = await self.req(s.client, self.aud.base + v)      # the signed-in test account first, on an address nobody has used
                         if not access._body_ok(mine) or not auth._similar(mine.text, r.text):
                             continue
                         theirs = await self.req(cl, self.aud.base + v)
-                        if access._body_ok(theirs) and theirs.text == mine.text:
-                            self.add(f"cache:deception:{path}", f"{path}: a shared cache keeps the private page and gives it to strangers", "high", self.aud.base + v,
-                                     f"{v} was refused without login. After '{label}' opened it once, the same address returned {label}'s private page to a visitor without login. The content is not stored.",
-                                     "Someone who gets a signed-in user to click a prepared link can read that user's private page afterwards.",
-                                     "Send 'Cache-Control: no-store' on private pages, cache by content type instead of by file ending, and answer unknown endings with 404.", ["CWE-525", "CWE-524"])
-                            break
+                        if not access._body_ok(theirs) or theirs.text != mine.text:
+                            continue
+                        fresh = await self.req(cl, self.aud.base + other) if other != v else pub
+                        if fresh is not None and fresh.status_code == 200 and fresh.text == mine.text:
+                            continue                                  # strangers get this answer without any cache as well
+                        self.add(f"cache:deception:{path}", f"{path}: a shared cache keeps the private page and gives it to strangers", "high", self.aud.base + v,
+                                 f"After '{label}' opened {v}, the same address returned {label}'s private page to a visitor without login. A similar address that '{label}' had not opened did not. The content is not stored.",
+                                 "Someone who gets a signed-in user to click a prepared link can read that user's private page afterwards.",
+                                 "Send 'Cache-Control: no-store' on private pages, cache by content type instead of by file ending, and answer unknown endings with 404.", ["CWE-525", "CWE-524"])
+                        break
 
     async def host(self, writes: bool):
         a, mk = self.aud, f"aeg{secrets.token_hex(4)}.example"
@@ -114,15 +118,15 @@ class Edge:
                         break
             if not writes or not res:
                 return
-            for u in list(dict.fromkeys([a.base + "/"] + [p for p, i in res.pages.items() if i.get("status") == 200]))[:5]:
+            for u in list(dict.fromkeys([a.base + "/"] + [p for p, i in res.pages.items() if i.get("status") == 200]))[:5] + [f"{a.base}/aeg{secrets.token_hex(4)}"]:       # the last one is an address nobody uses, for caches that look only at the path
                 for h in ("X-Forwarded-Host", "X-Host", "X-Forwarded-Server"):
-                    url = u.split("?")[0] + f"?aegcb={secrets.token_hex(5)}"         # a private cache entry of our own, so real visitors never see it
+                    url = f"{a.base}/aeg{secrets.token_hex(5)}" if "/aeg" in u else u.split("?")[0] + f"?aegcb={secrets.token_hex(5)}"         # a private cache entry of our own, so real visitors never see it
                     r = await self.req(cl, url, headers={h: mk})
                     if r is None or mk not in r.text:
                         continue
                     r2 = await self.req(cl, url)
                     if r2 is not None and mk in r2.text:
-                        self.add(f"cache:poisoning:{urlparse(u).path}", f"One visitor's {h} header changes the page that everybody gets (web cache poisoning)", "high", u,
+                        self.add("cache:poisoning:" + ("*" if "/aeg" in u else urlparse(u).path), f"One visitor's {h} header changes the page that everybody gets (web cache poisoning)", "high", u,
                                  f"A request with '{h}: {mk}' was cached: the next request, without that header, still contained the name.", "An attacker can plant links or scripts in a page served to all visitors.",
                                  "Do not build pages from forwarding headers, or make them part of the cache key.", ["CWE-349", "CWE-444"])
                         break

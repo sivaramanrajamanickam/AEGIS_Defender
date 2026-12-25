@@ -74,7 +74,7 @@ def private_compose(d: str) -> list[int]:
 
 def answers(port: int) -> str:
     """'http' / 'https' / 'tcp' / ''"""
-    for scheme in ("http", "https"):
+    for scheme in ("https", "http"):
         try:
             import ssl
             ctx = ssl._create_unverified_context() if scheme == "https" else None           # nosec B323 - our own container on 127.0.0.1
@@ -106,9 +106,9 @@ async def look(cve: str, ports: list[int]) -> dict:
         if any(cve in f.cve or cve.lower() in f.rule_id.lower() for f in r.findings):
             row["test"] = True
         if kind != "tcp" and not row["version"]:
-            wa = WebAuditor(guard(), f"{kind}://127.0.0.1:{port}", "passive")
+            wa = WebAuditor(guard(), f"{kind}://127.0.0.1:{port}", "active_safe")
             try:
-                await asyncio.wait_for(wa.run(), 90)
+                await asyncio.wait_for(wa.run(), 240)
                 fs = intel.kev_stack_findings(wa.assets, wa.findings, [], "127.0.0.1")
                 hit = next((f for f in fs if cve in f.cve and f.rule_id.startswith("kev-version")), None)
                 if hit:

@@ -168,12 +168,12 @@ def open_door(aud, label: str, url: str) -> list[Finding]:
 async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
     aud.g.require_profile("advanced")
     token = s.token or getattr(s.account, "bearer", "")
-    if not (token and token.count(".") == 2):
-        return [], "no JWT to test"
+    if not token:
+        return [], "no login token to test"
     try:
-        access.decode_jwt(token)
-    except Exception:  # noqa: BLE001 - not a JWT after all
-        return [], "token not decodable"
+        jwt = bool(access.decode_jwt(token))
+    except Exception:  # noqa: BLE001 - another kind of token: it cannot be forged this way, but whether anybody asks for it can still be seen
+        jwt = False
 
     async def call(url, tok):
         async with auth._new_client({"Authorization": "Bearer " + tok} if tok else {}, verify=not aud.auth_cfg.allow_invalid_tls) as c:
@@ -189,7 +189,7 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
     cand = [vu if vu.startswith("http") else aud.base + "/" + vu.lstrip("/")] if vu else []
     apis = sorted((u for u in res.api_urls if "/socket.io" not in u), key=lambda u: not re.search(r"/(rest|api|identity|workshop|v\d|me|account|profile|user)\b", urlparse(u).path))
     cand += apis[:12] + [aud.base + p for p in ("/rest/user/whoami", "/api/me", "/api/v1/me", "/identity/api/v2/user/dashboard", "/api/user", "/api/users/me", "/me")] + [aud.base + "/"]
-    head, payload, sig = token.split(".")
+    head, payload, sig = token.split(".") if jwt else ("", "", "")
     mid = len(sig) // 2
     damaged = f"{head}.{payload}.{sig[:mid - 4]}{'AAAAAAAA' if sig[mid - 4:mid + 4] != 'AAAAAAAA' else 'BBBBBBBB'}{sig[mid + 4:]}"
     nonsense = "aegis.not.a-token"
@@ -200,10 +200,12 @@ async def forge_tests(aud, label: str, s, res) -> tuple[list[Finding], str]:
         if ok(await call(url, "")) or ok(await call(url, nonsense)):
             open_to_all = open_to_all or url
             continue                                         # not reachable with the token, or it does not need one: nothing can be judged here
+        if not jwt:
+            return [], "the token is asked for, but it is not a JWT: nothing to forge"
         tests = [("not-verified", "with a damaged signature", damaged)] + variants(token, await public_keys(aud))
         hits: dict = {}
         for rule, how, tok in tests:
-            if rule in hits or not ok(await call(url, tok)):
+            if rule in hits or (rule == "kid-traversal" and "blank-secret" in hits) or not ok(await call(url, tok)):
                 continue
             hits[rule] = how
             if rule == "not-verified":

@@ -50,7 +50,7 @@ def route_list(src: str) -> list[dict]:
             if not (isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "route" and d.args):
                 continue
             path = d.args[0].value
-            if path in ("/", "/health", "/login", "/logout"):
+            if path in ("/", "/health"):
                 continue
             methods = next(([e.value for e in k.value.elts] for k in d.keywords if k.arg == "methods"), ["GET"])
             names = {"args": [], "form": [], "json": [], "cookies": [], "headers": []}
@@ -115,7 +115,7 @@ async def main(gt_path, apps_dir, ids, mode="catalogue", workers=4):
     c = scoring.counts(states)
     print(f"\n  SCORE: {c['found']}/{c['total']} FaultLine apps found, {c['manual']} need a person, {c['missed']} missed, {c['not_tested']} not tested (endpoint list: {mode}; single run; NOT the official FaultLine scorer)")
     found = {k: v == scoring.FOUND for k, v in states.items()}
-    for ln in scoring.regress(name, found) if ids == "all" else []:
+    for ln in scoring.regress(name, found, manual=[k for k, v in states.items() if v == scoring.MANUAL]) if ids == "all" else []:
         print("  " + ln)
     out = {"target": name, "provenance": stamp.finish(), "counts": c, "states": states, "found": found}
     provenance.save(name, out)

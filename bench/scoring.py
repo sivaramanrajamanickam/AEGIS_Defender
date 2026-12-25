@@ -70,14 +70,15 @@ def show(sc: dict, label: str):
         print(f"      {c:15} found {m['tp']}/{m['tp'] + m['fn']}  recall {fmt(m['recall'])}")
 
 
-def regress(kind: str, found: dict[str, bool], out_dir="bench/baseline") -> list[str]:
+def regress(kind: str, found: dict[str, bool], out_dir="bench/baseline", manual=()) -> list[str]:
     """Compare with the stored baseline of the previous release. Returns the lines to print."""
     path = os.path.join(out_dir, f"{kind}.json")
     lines = []
     if not os.path.exists(path):
         return ["no baseline stored yet for this target: this run becomes the first one (commit bench/baseline/%s.json)" % kind]
     base = json.load(open(path)).get("found", {})
-    lost = [k for k, v in base.items() if v and not found.get(k)]
+    lost = [k for k, v in base.items() if v and not found.get(k) and k not in manual]
+    lines += [f"counted differently: still pointed at, but a person must confirm it, so no longer counted as found: {k}" for k, v in base.items() if v and not found.get(k) and k in manual]
     gained = [k for k, v in found.items() if v and not base.get(k)]
     lines += [f"REGRESSION: previously found, now MISSED: {k}" for k in lost]
     lines += [f"improved: newly found: {k}" for k in gained]

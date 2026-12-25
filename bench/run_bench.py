@@ -236,6 +236,8 @@ def main(kind, base):
     if kind == "lab":
         return lab_negative()
     cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat, "dvga": dvga, "vampi": vampi, "wrongsecrets": wrongsecrets, "nua1": nua1, "nua2": nua2, "nua3": nua3, "nua4": nua4, "nua5": nua5}[kind](base)
+    if cfg.write_approved:                                        # every target here is a throw-away container, so the tests that save and upload may run
+        cfg.manifest = {**(cfg.manifest or {}), "disposable": True}
     from bench import provenance, scoring
     stamp = provenance.Stamp(kind, expect)
     t0 = time.time()
@@ -270,7 +272,7 @@ def main(kind, base):
     print(f"\n  SCORE: {cnt['found']}/{cnt['total']} of the listed known weaknesses were found; {cnt['manual']} more were pointed at but need a person to confirm (this list is NOT all of the target's flaws)")
     res = [(n, st == scoring.FOUND) for n, st in states.items()]
     scoring.show(scoring.score(res), kind)
-    for line in scoring.regress(kind, dict(res)):
+    for line in scoring.regress(kind, dict(res), manual=[n for n, st in states.items() if st == scoring.MANUAL]):
         print("  " + line)
     covered = [f for f in wa.findings if f.severity in ("critical", "high") and not any(re.search(rx, f.rule_id + " " + f.title + " " + f.url, re.I) for _, rx in expect)]
     print(f"  unclassified high/critical findings (need a human look, NOT called false positives): {len(covered)}")

@@ -326,6 +326,9 @@ async def known_cves(aud, client, res) -> list[Finding]:
                                impact="Anyone can read files on the server and, if CGI is enabled, usually run commands (Apache 2.4.49/2.4.50).", fix="Upgrade Apache httpd to 2.4.51 or newer and make sure 'Require all denied' covers the root directory."))
     for pth, name, cve, sev in (("/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "PHPUnit test runner reachable from the internet", "CVE-2017-9841", "critical"),):
         r = await aud.get(host + pth, client=client)
+        other = await aud.get(host + pth.replace("eval-stdin", "aeg-" + secrets.token_hex(3)), client=client)
+        if other is not None and r is not None and other.status_code == r.status_code:
+            continue                                                  # a made-up file next to it answers the same: this proves nothing
         if r is not None and r.status_code in (200, 500) and "html" not in r.headers.get("content-type", "") and len(r.text) < 2000 and r.status_code != 404:
             out.append(_mk(aud, name + f" ({cve})", sev, host + pth, f"cve:{cve}", f"GET {pth} -> HTTP {r.status_code} (the file exists and is executable by the web server; nothing was sent to it).",
                            conf="medium", ver=LIKELY, cwe=["CWE-94"], cat="vulnerable-component", impact="Old PHPUnit versions run any PHP code sent to this file: full takeover.", fix="Delete the vendor/phpunit folder from production (install dev dependencies only on developer machines) or block /vendor in the web server."))
@@ -352,14 +355,14 @@ async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
     base = aud.base
     pages = sorted({u.split("?")[0] for u in res.pages})
     dirs = {"/"}
-    for u in list(res.pages) + [k for k in res.params]:
+    for u in list(res.pages) + [k for k in res.params] + sorted(res.api_urls):
         p = urlparse(u).path
         parts = [x for x in p.split("/") if x][:-1]
         for i in range(1, min(len(parts), 3) + 1):
             dirs.add("/" + "/".join(parts[:i]) + "/")
     cands: list[str] = []
     for d in sorted(dirs)[:8]:
-        cands += [d + n for n in BACKUP_NAMES]
+        cands += [d + n for n in BACKUP_NAMES] + ([d + "actuator/env", d + "actuator/heapdump"] if d != "/" else [])
     for k in pages[:40]:
         p = urlparse(k).path
         if re.search(r"\.(php|asp|aspx|jsp|py|rb|cfg|conf|ini|json)$", p, re.I):
@@ -377,10 +380,10 @@ async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
     except ScopeError:
         raise
     except Exception:
-        soft = (404, 0)
+        rnd, soft = None, (404, 0)
 
     def is_soft(r) -> bool:
-        return r is None or r.status_code != 200 or (soft[0] == 200 and abs(len(r.content) - soft[1]) < 30)
+        return r is None or r.status_code != 200 or (soft[0] == 200 and abs(len(r.content) - soft[1]) < 30 and (rnd is None or r.headers.get("content-type") == rnd.headers.get("content-type")))
 
     sem = asyncio.Semaphore(6)
 
@@ -416,7 +419,7 @@ async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
                 return
             except Exception:
                 return
-        if r is None or r.status_code in (404, 405, 501) or (r.status_code in (400, 401, 403) and r.status_code == soft[0]) or (r.status_code == 200 and soft[0] == 200 and abs(len(r.content) - soft[1]) < 30):
+        if r is None or r.status_code in (401, 403, 404, 405, 501) or (r.status_code == soft[0] and r.status_code != 200 and abs(len(r.content) - soft[1]) < 200) or (r.status_code == 200 and soft[0] == 200 and abs(len(r.content) - soft[1]) < 30):
             return
         if r.status_code >= 500:
             return

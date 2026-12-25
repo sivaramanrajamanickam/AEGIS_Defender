@@ -79,6 +79,8 @@ def match_windows_software(software: list[dict]) -> tuple[list[dict], int]:
     return out, max(0, len(software or []) - len(out))
 
 
+from . import identify  # noqa: E402
+
 WEB_PATTERNS = [
     (r"Apache/(\d+\.\d+\.\d+)", "apache", "http_server", "Apache HTTP Server"),
     (r"nginx/(\d+\.\d+\.\d+)", "nginx", "nginx", "nginx"),
@@ -96,6 +98,7 @@ WEB_PATTERNS = [
     (r"(?i)grafana version: (\d+(?:\.\d+)+)", "grafana", "grafana", "Grafana"),
     (r"(?i)GeoServer (\d+(?:\.\d+)+)", "osgeo", "geoserver", "GeoServer"),
     (r"LiteSpeed/(\d+\.\d+\.\d+)", "litespeedtech", "litespeed_web_server", "LiteSpeed"),
+    *identify.PATTERNS,
 ]
 
 

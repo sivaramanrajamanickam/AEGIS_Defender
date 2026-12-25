@@ -218,6 +218,15 @@ async def _login_inner(aud, cfg: AuthConfig, acct: Account, known_forms: list[di
         r = await aud.get(aud.base + "/", client=s.client)
         s.ok = bool(r is not None and r.status_code < 400)
         s.landing = aud.base + "/"
+        known = [cfg.verify_url] if cfg.verify_url else []
+        known += [str(x.get("path", "")) for x in (getattr(aud, "crawl_opts", None) or {}).get("seeds") or [] if str(x.get("method", "GET")).upper() == "GET"]
+        for u in known[:12] if r is not None and not s.ok else []:            # an API often has no home page: try the addresses the operator named
+            u = re.sub(r"<[^>]+>|\{[^}]+\}", "1", u)
+            r2 = await aud.get(u if u.startswith("http") else aud.base + "/" + u.lstrip("/"), client=s.client)
+            if r2 is not None and r2.status_code < 400:
+                s.ok = True
+                s.detail = f"session token supplied by the operator; AEGIS did not perform a login. There is no home page, but {u} answered with it."
+                return s
         s.detail = ("session token supplied by the operator; AEGIS did not perform a login. " + ("Home page reachable with it." if s.ok else "Home page was not reachable with it."))
         if r is not None:
             _note_logout(s, r, aud.base + "/")

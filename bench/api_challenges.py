@@ -99,6 +99,9 @@ async def one(root, name, c, port):
                 row[mode] = [f.rule_id for f in fs if QUIET.search(f.rule_id) and f.severity in ("medium", "high", "critical")]
                 continue
             hit = [f for f in fs if re.search(c["expect"], f.rule_id, re.I)]
+            if not vuln:                                              # a hint that says "a person must look" is not a false alarm, but it is shown
+                row["fixed_hint"] = [f.rule_id for f in hit if str(getattr(f.verification, "value", f.verification)) == "needs_manual"][:2]
+                hit = [f for f in hit if f.rule_id not in row["fixed_hint"] and str(getattr(f.verification, "value", f.verification)) != "needs_manual"]
             row[mode] = [f.rule_id for f in hit][:3]
             if vuln:
                 row["state"] = scoring.status("", hit) if hit else scoring.MISSED
@@ -131,7 +134,7 @@ async def main(root, names="all", workers=4):
         finally:
             ports.put_nowait(port)
         d = r[1]
-        fixed = "FALSE ALARM " + ",".join(d["fixed"]) if d.get("fixed") else "clean" if "fixed" in d else d.get("fixed_error", "")
+        fixed = "FALSE ALARM " + ",".join(d["fixed"]) if d.get("fixed") else ("clean" + (" (asks a person about " + ",".join(d["fixed_hint"]) + ")" if d.get("fixed_hint") else "")) if "fixed" in d else d.get("fixed_error", "")
         print(f"  {n:40} {d['state']:16} {','.join(d.get('vulnerable', [])) or d.get('why', '')[:110]}" + (f" | fixed copy: {fixed}" if fixed else "") + (f" | alarms on a secure API: {d['alarms'] or 'none'}" if d.get("control") else "")
               + (f"  ({time.time() - t0:.0f}s)" if time.time() - t0 > 1 else ""), flush=True)
         return r
@@ -145,7 +148,7 @@ async def main(root, names="all", workers=4):
     c = scoring.counts(states, len(fp))
     print(f"\n  SCORE: {c['found']} of {len(rows)} challenges found, {c['manual']} need a person, {c['missed']} missed, {c['not_tested']} not tested, {len(controls)} are secure APIs with nothing to find. "
           f"False alarms on fixed or secure copies: {len(fp)} {fp or ''}; quiet on {len(tn)}.")
-    for ln in scoring.regress("api-challenges", {n: s == scoring.FOUND for n, s in states.items()}) if names == "all" else []:
+    for ln in scoring.regress("api-challenges", {n: s == scoring.FOUND for n, s in states.items()}, manual=[n for n, s in states.items() if s == scoring.MANUAL]) if names == "all" else []:
         print("  " + ln)
     out = {"target": "api-challenges", "provenance": stamp.finish(), "counts": c, "challenges_in_collection": len(rows), "states": states, "quiet_on": sorted(tn), "false_alarms": fp, "found": {n: s == scoring.FOUND for n, s in states.items()},
            "details": {n: r for n, r in rows.items()}}
