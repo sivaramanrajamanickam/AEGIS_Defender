@@ -58,7 +58,8 @@ class Server:
         else:
             await sh("docker", "rm", "-f", self.box)
             extra = ["-e", f"VULNERABLE={v}", f"apich/{self.name}"] if self.c.get("env") else [f"apich/{self.name}", "serve", f"--vulnerable={v}"]
-            rc, _, e = await sh("docker", "run", "-d", "--memory", "300m", "-e", GO, "--name", self.box, "-p", f"127.0.0.1:{self.port}:8080", *extra)
+            files = ["-v", f"{os.path.abspath(self.root)}/challenges/{self.name}/{self.c['folder']}:/{self.c['folder']}:ro"] if self.c.get("folder") else []
+            rc, _, e = await sh("docker", "run", "-d", "--memory", "300m", "-e", GO, "--name", self.box, "-p", f"127.0.0.1:{self.port}:{self.c.get('inside', 8080)}", *files, *extra)
             if rc:
                 raise RuntimeError(f"not started: {e.strip()[-100:]}")
         for _ in range(40):

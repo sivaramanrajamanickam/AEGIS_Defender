@@ -40,7 +40,8 @@ MANIFEST = {
     "auth-unauthenticated-endpoint": wired(r"access:api-anon", G("/account")),
     "bola-bfla-two-identities": wired(r"access:(bola|bfla|api-cross|write-bola)", G("/openapi.json"), G("/orders/{id}"), G("/admin/users"), bearer=["token-user-a", "token-user-b", "token-admin"]),
     "mass-assignment-readonly": wired(r"access:mass-assignment", G("/openapi.json"), P("/users", "name", "email"), G("/users/{id}")),
-    "discoverable": wired(r"api:openapi-public|exposed:/openapi"),
+    # its container image leaves out the folder with the document that makes it weak; the README starts it from a folder that has it
+    "discoverable": wired(r"api:openapi-public|exposed:/openapi", folder="static"),
     "exposed-files-base-path": wired(r"exposed:.*(\.env|\.bak|actuator|heapdump)|dirlist", G("/api/v1/items")),
     "rate-limit-missing": wired(r"ratelimit:login", P("/login", "username", "password"), P("/reset-password", "email"), P("/verify-otp", "code")),
     "response-sensitive-data-exposure": wired(r"api:sensitive|sensitive", G("/users/1"), G("/config")),
@@ -63,7 +64,7 @@ MANIFEST = {
                                         *[G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")]),
     "verbose-errors-version-disclosure": wired(r"generator|crawl:error|disc:", G("/users"), G("/users/abc")),
     "graphql-misconfigurations": wired(r"graphql:"),
-    "apollo": wired(r"graphql:"),
+    "apollo": wired(r"graphql:", env=True, inside=4000),
     # proxies
     "nginx-alias-traversal": wired(r"alias|probe:traversal", G("/files/index.html"), env=True),
     "proxy-path-bypass": wired(r"access:path-bypass", G("/admin")),
