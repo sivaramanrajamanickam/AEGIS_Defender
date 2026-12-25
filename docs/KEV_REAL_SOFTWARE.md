@@ -10,7 +10,7 @@ These are the only entries of the list with a public container in vulhub. The ot
 - AEGIS was given the start address that the program's own notes name, as an operator would.
 - Many programs run on their first-start page. Cacti and Craft CMS, for example, are not installed there, so their flaw cannot be reached.
 - The polkit flaw works only from inside a computer. The computer audit is made for that, not a network scan.
-- After this run one fault was fixed: a site whose start page answers with an error was not looked at. In the re-run ([51781366331](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51781366331), commit `a896d0c`) CVE-2024-56145 (Craft CMS) moved from missed to "needs a person". The headline above is not changed by it.
+- After this run one fault was fixed: a site whose start page answers with an error was not looked at. In the re-run ([51781366331](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51781366331), commit `a896d0c`) CVE-2024-56145 and CVE-2025-32432 (both Craft CMS) moved from missed to "needs a person"; the two GitLab, the Airflow and the Cacti entries were missed again, and ActiveMQ again did not start there. The headline above is not changed by it.
 
 | Entry | Flaw | Result | How | What to do |
 |---|---|---|---|---|
