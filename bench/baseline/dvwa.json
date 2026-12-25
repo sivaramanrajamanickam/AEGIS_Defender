@@ -1,4 +1,12 @@
 {
+ "target": "dvwa",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777733992",
+  "run_attempt": "1",
+  "target_version": "vulnerables/web-dvwa@dae203fe1164",
+  "checklist_version": "458cb3b54cd6"
+ },
  "found": {
   "SQL injection (/vulnerabilities/sqli id)": true,
   "reflected XSS (/vulnerabilities/xss_r name)": true,
@@ -9,5 +17,16 @@
   "signed-in area was assessed": true,
   "config / docs / phpinfo exposed": true,
   "CSRF (no token on state-changing pages)": true
+ },
+ "states": {
+  "SQL injection (/vulnerabilities/sqli id)": "found",
+  "reflected XSS (/vulnerabilities/xss_r name)": "found",
+  "file inclusion / path traversal (/vulnerabilities/fi page)": "found",
+  "command injection (/vulnerabilities/exec)": "found",
+  "session cookie without HttpOnly": "found",
+  "security headers missing": "found",
+  "signed-in area was assessed": "found",
+  "config / docs / phpinfo exposed": "found",
+  "CSRF (no token on state-changing pages)": "found"
  }
 }

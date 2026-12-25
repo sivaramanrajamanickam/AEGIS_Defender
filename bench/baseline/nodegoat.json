@@ -1,11 +1,28 @@
 {
+ "target": "nodegoat",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777733992",
+  "run_attempt": "1",
+  "target_version": "nodegoat source c5cb68a",
+  "checklist_version": "1f64f0ba75f1"
+ },
  "found": {
   "session cookie without HttpOnly/Secure": true,
   "security headers missing": true,
   "other users' allocations readable (IDOR /allocations/<id>)": true,
   "SSRF through /research?url=": true,
   "reflected input / XSS": true,
-  "no CSRF protection": true,
+  "no CSRF protection": false,
   "signed-in area was assessed": true
+ },
+ "states": {
+  "session cookie without HttpOnly/Secure": "found",
+  "security headers missing": "found",
+  "other users' allocations readable (IDOR /allocations/<id>)": "found",
+  "SSRF through /research?url=": "found",
+  "reflected input / XSS": "found",
+  "no CSRF protection": "manual_required",
+  "signed-in area was assessed": "found"
  }
 }

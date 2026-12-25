@@ -1,1 +1,54 @@
-{"target": "nua2", "found": {"SQLi (search)": true, "SQLi (login)": false, "reflected XSS": true, "stored XSS (review)": true, "SSTI (ticket)": false, "SSTI (synopsis preview)": true, "Tomcat PUT RCE CVE-2017-12615": false, "phpMyAdmin LFI CVE-2018-12613": false, "IDOR (booking)": false, "IDOR (ticket)": false, "XXE (import)": false, "XXE (password reset)": false, "path traversal (poster)": false, "path traversal (logs)": true, "backup exposed": false, "Flask SECRET_KEY via /download": false, "SSRF (healthcheck)": true, "SSRF (add poster)": false, "open redirect (next)": true, "open redirect (contact return)": false}}
+{
+ "target": "nua2",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777729710",
+  "run_attempt": "1",
+  "target_version": "nua source efeb67a",
+  "checklist_version": "f4ea07c79180"
+ },
+ "found": {
+  "SQLi (search)": true,
+  "SQLi (login)": false,
+  "reflected XSS": true,
+  "stored XSS (review)": true,
+  "SSTI (ticket)": false,
+  "SSTI (synopsis preview)": true,
+  "Tomcat PUT RCE CVE-2017-12615": false,
+  "phpMyAdmin LFI CVE-2018-12613": false,
+  "IDOR (booking)": false,
+  "IDOR (ticket)": false,
+  "XXE (import)": false,
+  "XXE (password reset)": false,
+  "path traversal (poster)": true,
+  "path traversal (logs)": true,
+  "backup exposed": false,
+  "Flask SECRET_KEY via /download": false,
+  "SSRF (healthcheck)": true,
+  "SSRF (add poster)": false,
+  "open redirect (next)": true,
+  "open redirect (contact return)": false
+ },
+ "states": {
+  "SQLi (search)": "found",
+  "SQLi (login)": "missed",
+  "reflected XSS": "found",
+  "stored XSS (review)": "found",
+  "SSTI (ticket)": "missed",
+  "SSTI (synopsis preview)": "found",
+  "Tomcat PUT RCE CVE-2017-12615": "missed",
+  "phpMyAdmin LFI CVE-2018-12613": "missed",
+  "IDOR (booking)": "missed",
+  "IDOR (ticket)": "missed",
+  "XXE (import)": "missed",
+  "XXE (password reset)": "missed",
+  "path traversal (poster)": "found",
+  "path traversal (logs)": "found",
+  "backup exposed": "missed",
+  "Flask SECRET_KEY via /download": "missed",
+  "SSRF (healthcheck)": "found",
+  "SSRF (add poster)": "missed",
+  "open redirect (next)": "found",
+  "open redirect (contact return)": "missed"
+ }
+}

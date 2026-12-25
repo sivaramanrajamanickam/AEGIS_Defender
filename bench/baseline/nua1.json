@@ -1,1 +1,54 @@
-{"target": "nua1", "found": {"SQLi (search)": true, "SQLi (post view, path parameter)": false, "reflected XSS": true, "stored XSS": true, "SSTI (preview)": false, "SSTI (404 page)": true, "IDOR (draft posts)": true, "IDOR (preferences API)": false, "XXE (import)": true, "XXE (RSS)": false, "path traversal (static)": false, "path traversal (admin logs)": false, "git folder exposed": true, "debug page exposed": false, "SSRF (webhook)": false, "SSRF (image proxy)": false, "open redirect (link tracker)": true, "open redirect (OAuth callback)": true, "MailHog CVE-2020-7129": false, "PHPMailer CVE-2017-5223": false}}
+{
+ "target": "nua1",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777729710",
+  "run_attempt": "1",
+  "target_version": "nua source efeb67a",
+  "checklist_version": "340b8d2cb056"
+ },
+ "found": {
+  "SQLi (search)": true,
+  "SQLi (post view, path parameter)": false,
+  "reflected XSS": true,
+  "stored XSS": true,
+  "SSTI (preview)": false,
+  "SSTI (404 page)": true,
+  "IDOR (draft posts)": false,
+  "IDOR (preferences API)": false,
+  "XXE (import)": true,
+  "XXE (RSS)": false,
+  "path traversal (static)": false,
+  "path traversal (admin logs)": false,
+  "git folder exposed": true,
+  "debug page exposed": false,
+  "SSRF (webhook)": false,
+  "SSRF (image proxy)": false,
+  "open redirect (link tracker)": true,
+  "open redirect (OAuth callback)": true,
+  "MailHog CVE-2020-7129": false,
+  "PHPMailer CVE-2017-5223": false
+ },
+ "states": {
+  "SQLi (search)": "found",
+  "SQLi (post view, path parameter)": "missed",
+  "reflected XSS": "found",
+  "stored XSS": "found",
+  "SSTI (preview)": "missed",
+  "SSTI (404 page)": "found",
+  "IDOR (draft posts)": "manual_required",
+  "IDOR (preferences API)": "missed",
+  "XXE (import)": "found",
+  "XXE (RSS)": "missed",
+  "path traversal (static)": "missed",
+  "path traversal (admin logs)": "missed",
+  "git folder exposed": "found",
+  "debug page exposed": "missed",
+  "SSRF (webhook)": "missed",
+  "SSRF (image proxy)": "missed",
+  "open redirect (link tracker)": "found",
+  "open redirect (OAuth callback)": "found",
+  "MailHog CVE-2020-7129": "missed",
+  "PHPMailer CVE-2017-5223": "missed"
+ }
+}

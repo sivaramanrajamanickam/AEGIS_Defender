@@ -1,4 +1,12 @@
 {
+ "target": "lab",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777733992",
+  "run_attempt": "1",
+  "target_version": "aegis de33be7",
+  "checklist_version": "2f1b84183901"
+ },
  "found": {
   "access:bola-confirmed": true,
   "access:write-bola": true,

@@ -1,1 +1,54 @@
-{"target": "nua4", "found": {"SQLi (promo code)": true, "SQLi (product Q&A)": true, "stored XSS (review name)": false, "stored XSS (review comment)": false, "SSTI (template editor)": true, "SSTI (invoice generator)": true, "IDOR (order tracking)": true, "IDOR (guest wishlist)": false, "XXE (RSS parser)": true, "XXE (product import)": false, "path traversal (download)": true, "path traversal (media view)": true, "secrets API exposed": false, "config API exposed": false, "SSRF (link checker)": true, "SSRF (price comparison)": false, "open redirect (share track)": true, "open redirect (social share)": true, "Apache CVE-2021-41773": true, "Apache CVE-2021-42013": true}}
+{
+ "target": "nua4",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777729710",
+  "run_attempt": "1",
+  "target_version": "nua source efeb67a",
+  "checklist_version": "34a55d9b7c3a"
+ },
+ "found": {
+  "SQLi (promo code)": true,
+  "SQLi (product Q&A)": true,
+  "stored XSS (review name)": true,
+  "stored XSS (review comment)": true,
+  "SSTI (template editor)": true,
+  "SSTI (invoice generator)": true,
+  "IDOR (order tracking)": false,
+  "IDOR (guest wishlist)": false,
+  "XXE (RSS parser)": true,
+  "XXE (product import)": false,
+  "path traversal (download)": true,
+  "path traversal (media view)": true,
+  "secrets API exposed": false,
+  "config API exposed": false,
+  "SSRF (link checker)": true,
+  "SSRF (price comparison)": false,
+  "open redirect (share track)": true,
+  "open redirect (social share)": true,
+  "Apache CVE-2021-41773": true,
+  "Apache CVE-2021-42013": true
+ },
+ "states": {
+  "SQLi (promo code)": "found",
+  "SQLi (product Q&A)": "found",
+  "stored XSS (review name)": "found",
+  "stored XSS (review comment)": "found",
+  "SSTI (template editor)": "found",
+  "SSTI (invoice generator)": "found",
+  "IDOR (order tracking)": "manual_required",
+  "IDOR (guest wishlist)": "missed",
+  "XXE (RSS parser)": "found",
+  "XXE (product import)": "missed",
+  "path traversal (download)": "found",
+  "path traversal (media view)": "found",
+  "secrets API exposed": "missed",
+  "config API exposed": "missed",
+  "SSRF (link checker)": "found",
+  "SSRF (price comparison)": "missed",
+  "open redirect (share track)": "found",
+  "open redirect (social share)": "found",
+  "Apache CVE-2021-41773": "found",
+  "Apache CVE-2021-42013": "found"
+ }
+}

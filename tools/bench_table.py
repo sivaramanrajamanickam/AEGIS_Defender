@@ -1,0 +1,22 @@
+"""Score table for docs/BENCHMARKS.md, written from the stored results (bench/baseline/*.json) so that no number is typed by hand."""
+import json
+from pathlib import Path
+
+ORDER = [("lab", "AEGIS sample lab (weak copy)"), ("juice", "OWASP Juice Shop"), ("crapi", "OWASP crAPI"), ("dvwa", "DVWA"), ("vampi", "VAmPI"), ("dvga", "DVGA"), ("webgoat", "WebGoat"), ("nodegoat", "NodeGoat"),
+         ("wrongsecrets", "WrongSecrets"), ("faultline", "FaultLine, catalogue list (old rules)"), ("faultline-routes", "FaultLine, full address list"), ("nua1", "Nua lab 1"), ("nua2", "Nua lab 2"), ("nua3", "Nua lab 3"),
+         ("nua4", "Nua lab 4"), ("nua5", "Nua lab 5"), ("api-challenges", "OWASP API Vulnerabilities Challenges")]
+
+
+def main():
+    print("| Target | Found | Needs a person | Missed | Not tested | Commit | Run | Target version | Checklist |\n|---|---|---|---|---|---|---|---|---|")
+    for key, name in ORDER:
+        d = json.loads((Path("bench/baseline") / f"{key}.json").read_text(encoding="utf-8"))
+        st, p = list((d.get("states") or {k: "found" if v else "missed" for k, v in d["found"].items()}).values()), d["provenance"]
+        n = {s: st.count(s) for s in ("found", "manual_required", "missed", "not_tested")}
+        total = len(st)
+        print(f"| {name} | **{n['found']} of {total}** | {n['manual_required']} | {n['missed']} | {n['not_tested']} | `{p['aegis_commit'][:7]}` | [{p['run_id']}.{p['run_attempt']}](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/{p['run_id']}) "
+              f"| {p['target_version'].split(',')[0][:60]} | `{p['checklist_version']}` |")
+
+
+if __name__ == "__main__":
+    main()

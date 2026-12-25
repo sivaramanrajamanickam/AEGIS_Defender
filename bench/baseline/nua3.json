@@ -1,1 +1,54 @@
-{"target": "nua3", "found": {"SQLi (login)": false, "SQLi (blind, time-based)": false, "reflected XSS": false, "DOM XSS (feedback preview)": false, "SSTI (template eval)": true, "SSTI (offer)": true, "IDOR (view order)": false, "IDOR (delete order)": false, "path traversal (receipt)": false, "path traversal (admin logs)": false, "debug API data exposure": false, "admin config exposure": false, "SSRF (logo fetch)": false, "SSRF (admin fetch report)": true, "XXE (import xml)": false, "XXE (admin import)": false, "open redirect": true, "open redirect (admin)": true, "PyYAML deserialisation RCE": false, "phpLiteAdmin XSS": true}}
+{
+ "target": "nua3",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777729710",
+  "run_attempt": "1",
+  "target_version": "nua source efeb67a",
+  "checklist_version": "dfba24e64e59"
+ },
+ "found": {
+  "SQLi (login)": false,
+  "SQLi (blind, time-based)": true,
+  "reflected XSS": true,
+  "DOM XSS (feedback preview)": false,
+  "SSTI (template eval)": true,
+  "SSTI (offer)": true,
+  "IDOR (view order)": false,
+  "IDOR (delete order)": false,
+  "path traversal (receipt)": false,
+  "path traversal (admin logs)": false,
+  "debug API data exposure": false,
+  "admin config exposure": false,
+  "SSRF (logo fetch)": true,
+  "SSRF (admin fetch report)": true,
+  "XXE (import xml)": false,
+  "XXE (admin import)": false,
+  "open redirect": true,
+  "open redirect (admin)": true,
+  "PyYAML deserialisation RCE": false,
+  "phpLiteAdmin XSS": true
+ },
+ "states": {
+  "SQLi (login)": "missed",
+  "SQLi (blind, time-based)": "found",
+  "reflected XSS": "found",
+  "DOM XSS (feedback preview)": "missed",
+  "SSTI (template eval)": "found",
+  "SSTI (offer)": "found",
+  "IDOR (view order)": "missed",
+  "IDOR (delete order)": "missed",
+  "path traversal (receipt)": "missed",
+  "path traversal (admin logs)": "missed",
+  "debug API data exposure": "missed",
+  "admin config exposure": "missed",
+  "SSRF (logo fetch)": "found",
+  "SSRF (admin fetch report)": "found",
+  "XXE (import xml)": "missed",
+  "XXE (admin import)": "missed",
+  "open redirect": "found",
+  "open redirect (admin)": "found",
+  "PyYAML deserialisation RCE": "missed",
+  "phpLiteAdmin XSS": "found"
+ }
+}

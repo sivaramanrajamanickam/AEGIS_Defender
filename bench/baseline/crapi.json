@@ -1,0 +1,30 @@
+{
+ "target": "crapi",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777736006",
+  "run_attempt": "1",
+  "target_version": "chromadb/chroma:latest@1e0b73a187a2, crapi/crapi-chatbot:latest@36d274d54182, crapi/crapi-community:latest@8ba0c7eda86a, crapi/crapi-identity:latest@5d1db5b3ba8e, crapi/crapi-web:latest@b27d246c646b, crapi/crapi-workshop:latest@d4d2d94d35a3, crapi/gateway-service:latest@97dade9daf0e, crapi/mailhog:latest@015c23f79d40",
+  "checklist_version": "0fa431581870"
+ },
+ "found": {
+  "order BOLA (other user's order)": true,
+  "orders readable WITHOUT login": true,
+  "excessive data exposure (other people's e-mail/phone in orders)": true,
+  ".env with database credentials exposed": true,
+  "token carries role claim": true,
+  "security headers missing": true,
+  "no lockout on login": true,
+  "order status can be set by the user (mass assignment)": true
+ },
+ "states": {
+  "order BOLA (other user's order)": "found",
+  "orders readable WITHOUT login": "found",
+  "excessive data exposure (other people's e-mail/phone in orders)": "found",
+  ".env with database credentials exposed": "found",
+  "token carries role claim": "found",
+  "security headers missing": "found",
+  "no lockout on login": "found",
+  "order status can be set by the user (mass assignment)": "found"
+ }
+}

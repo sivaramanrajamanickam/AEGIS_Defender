@@ -1,4 +1,12 @@
 {
+ "target": "vampi",
+ "provenance": {
+  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
+  "run_id": "51777733992",
+  "run_attempt": "1",
+  "target_version": "erev0s/vampi@d3d562f8fc16",
+  "checklist_version": "dbf181c23ff8"
+ },
  "found": {
   "API documentation public (Swagger UI / openapi)": true,
   "debug endpoint returns user data without login": true,
@@ -6,5 +14,13 @@
   "token weaknesses": true,
   "security headers missing": true,
   "SQL injection on /users/v1/<name>": true
+ },
+ "states": {
+  "API documentation public (Swagger UI / openapi)": "found",
+  "debug endpoint returns user data without login": "found",
+  "user enumeration on login": "found",
+  "token weaknesses": "found",
+  "security headers missing": "found",
+  "SQL injection on /users/v1/<name>": "found"
  }
 }
