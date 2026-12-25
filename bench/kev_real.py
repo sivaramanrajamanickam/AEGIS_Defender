@@ -1,0 +1,206 @@
+"""Real vulnerable software for entries on CISA's list: starts the public container (vulhub), lets AEGIS look, throws the container away.
+
+Safety: every container listens on 127.0.0.1 only, one at a time, on a throw-away GitHub machine; nothing here may be pointed at another computer.
+Each entry can be found in two ways, counted separately:
+  test      AEGIS' known-exploited tests (nuclei) got the tell-tale answer from the running program
+  version   AEGIS read the version the program shows and it is on the affected list
+Control: the same tests run against a plain, healthy web server and must stay silent.
+
+Usage: python -m bench.kev_real <vulhub> <nuclei-templates> <shard> <shards>      |  python -m bench.kev_real merge <folder with results>"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import socket
+import subprocess  # nosec B404 - fixed docker commands
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+from aegis import intel, kev
+from aegis.adapters.tools import NucleiKev
+from aegis.modules.web import WebAuditor
+from bench import provenance
+from bench.run_bench import guard
+
+DEBUG_PORTS = {5005, 4000}
+
+
+def catalogue(vulhub: str, templates: str) -> dict[str, dict]:
+    listed, out, tpl = kev.pack()["cves"], {}, {}
+    for d, _, fs in os.walk(templates):
+        for f in fs:
+            m = re.match(r"(?i)(CVE-\d{4}-\d+)\.ya?ml$", f)
+            if m:
+                tpl[m.group(1).upper()] = os.path.relpath(d, templates).split(os.sep)[0]
+    for d, _, fs in sorted(os.walk(vulhub)):
+        m = re.fullmatch(r"CVE-\d{4}-\d+", os.path.basename(d))
+        if m and m.group(0) in listed and any(f.startswith("docker-compose") for f in fs):
+            out[m.group(0)] = {"dir": d, "kind": tpl.get(m.group(0), "")}
+    return dict(sorted(out.items()))
+
+
+def sh(*a, cwd=None, timeout=900):
+    try:
+        return subprocess.run(a, cwd=cwd, capture_output=True, text=True, timeout=timeout)  # nosec B603
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(a, 124, "", "timeout")
+
+
+def private_compose(d: str) -> list[int]:
+    """Copy of the compose file in which every port is bound to this machine only and debug ports are closed."""
+    src = next(Path(d) / f for f in ("docker-compose.yml", "docker-compose.yaml") if (Path(d) / f).exists())
+    doc, ports = yaml.safe_load(src.read_text(encoding="utf-8")), []
+    for s in doc["services"].values():
+        keep = []
+        for p in s.get("ports", []):
+            nums = str(p).split("/")[0].split(":")
+            host, inner = int(nums[-2] if len(nums) > 1 else nums[-1]), int(nums[-1])
+            if inner in DEBUG_PORTS:
+                continue
+            keep.append(f"127.0.0.1:{host}:{inner}" + ("/udp" if str(p).endswith("/udp") else ""))
+            ports.append(host)
+        if s.pop("ports", None) is not None and keep:
+            s["ports"] = keep
+    (Path(d) / "aegis-lab.yml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return ports
+
+
+def answers(port: int) -> str:
+    """'http' / 'https' / 'tcp' / ''"""
+    for scheme in ("http", "https"):
+        try:
+            import ssl
+            ctx = ssl._create_unverified_context() if scheme == "https" else None           # nosec B323 - our own container on 127.0.0.1
+            urllib.request.urlopen(f"{scheme}://127.0.0.1:{port}/", timeout=5, context=ctx)  # nosec B310
+            return scheme
+        except urllib.error.HTTPError as e:
+            if e.code < 500:
+                return scheme
+        except Exception:  # noqa: BLE001 - not this protocol, or not ready
+            continue
+    try:
+        socket.create_connection(("127.0.0.1", port), 3).close()
+        return "tcp"
+    except OSError:
+        return ""
+
+
+async def look(cve: str, ports: list[int]) -> dict:
+    row = {"test": False, "version": False, "advice": "", "notes": []}
+    kinds = {p: answers(p) for p in ports}
+    for port, kind in kinds.items():
+        if not kind:
+            continue
+        ad = NucleiKev()
+        ad.only, ad.timeout = (cve,), 240
+        r = await ad.run(f"{kind}://127.0.0.1:{port}" if kind != "tcp" else f"127.0.0.1:{port}", rps=20, profile="advanced")
+        if r.status != "ok":
+            row["notes"].append(f"{port}: {r.status} {r.detail[:80]}")
+        if any(cve in f.cve or cve.lower() in f.rule_id.lower() for f in r.findings):
+            row["test"] = True
+        if kind != "tcp" and not row["version"]:
+            wa = WebAuditor(guard(), f"{kind}://127.0.0.1:{port}", "passive")
+            try:
+                await asyncio.wait_for(wa.run(), 90)
+                fs = intel.kev_stack_findings(wa.assets, wa.findings, [], "127.0.0.1")
+                hit = next((f for f in fs if cve in f.cve and f.rule_id.startswith("kev-version")), None)
+                if hit:
+                    row["version"], row["advice"] = True, next((x for x in hit.remediation.splitlines() if x.startswith(cve)), "")
+            except Exception as e:  # noqa: BLE001 - shown
+                row["notes"].append(f"{port}: page scan {type(e).__name__}")
+        if row["test"]:
+            break
+    e = kev.pack()["cves"][cve]
+    row["advice"] = row["advice"] or (kev.advice(cve, *e["rules"][0][1:3]) if e["rules"] else "")
+    return row
+
+
+async def one(cve: str, c: dict) -> dict:
+    t0 = time.time()
+    ports = private_compose(c["dir"])
+    dc = ["docker", "compose", "-p", "aegislab", "-f", "aegis-lab.yml"]
+    try:
+        up = sh(*dc, "up", "-d", "--quiet-pull", cwd=c["dir"], timeout=700)
+        if up.returncode:
+            return {"state": "not_tested", "why": "container did not start: " + up.stderr.strip()[-160:]}
+        end = time.time() + 240
+        while time.time() < end and not any(answers(p) in ("http", "https") for p in ports) and not (time.time() > end - 180 and any(answers(p) for p in ports)):
+            await asyncio.sleep(4)
+        if not any(answers(p) for p in ports):
+            return {"state": "not_tested", "why": "the program never answered", "log": sh(*dc, "logs", "--tail", "4", cwd=c["dir"]).stdout[-300:]}
+        row = {}
+        for wait in (5, 30, 60):                                      # large Java programs need a while after the first answer
+            await asyncio.sleep(wait)
+            row = await look(cve, ports)
+            if row["test"]:
+                break
+        return {"state": "found" if row["test"] or row["version"] else "missed", **row, "test_kind": c["kind"] or "none exists"}
+    finally:
+        sh(*dc, "down", "-v", "--remove-orphans", "--rmi", "all", cwd=c["dir"], timeout=200)
+        print(f"  [{cve}: {time.time() - t0:.0f}s]", flush=True)
+
+
+async def control() -> list[str]:
+    sh("docker", "run", "-d", "--rm", "--name", "aegis-clean", "-p", "127.0.0.1:8099:80", "nginx:stable-alpine")
+    await asyncio.sleep(4)
+    try:
+        ad = NucleiKev()
+        ad.timeout = 600
+        r = await ad.run("http://127.0.0.1:8099", rps=60, profile="advanced")
+        return [f"control run {r.status}: {r.detail}"] if r.status != "ok" else [f.rule_id for f in r.findings if f.cve]
+    finally:
+        sh("docker", "rm", "-f", "aegis-clean")
+
+
+async def main(vulhub, templates, shard="0", shards="1", only=""):
+    allc = catalogue(vulhub, templates)
+    pick = {c: v for i, (c, v) in enumerate(allc.items()) if (c in only.split(",") if only else i % int(shards) == int(shard))}
+    os.environ.setdefault("BENCH_TARGET_VERSION", "vulhub " + (sh("git", "-C", vulhub, "rev-parse", "--short", "HEAD").stdout.strip() or "?") + ", tests " + (sh("git", "-C", templates, "rev-parse", "--short", "HEAD").stdout.strip() or "?"))
+    stamp = provenance.Stamp(f"kev-real-{shard}", sorted(allc))
+    rows = {}
+    for cve, c in pick.items():
+        try:
+            rows[cve] = await one(cve, c)
+        except Exception as e:  # noqa: BLE001 - shown
+            rows[cve] = {"state": "not_tested", "why": f"{type(e).__name__}: {e}"[:200]}
+        r = rows[cve]
+        print(f"  {cve:16} {r['state']:10} {'test ' if r.get('test') else ''}{'version ' if r.get('version') else ''}{r.get('why', '')}{' '.join(r.get('notes', []))}", flush=True)
+    alarms = await control() if shard == "0" else None
+    if alarms is not None:
+        print(f"  healthy web server: {alarms or 'silent (good)'}")
+    Path("bench-out").mkdir(exist_ok=True)
+    Path(f"bench-out/kev-real-{shard}.json").write_text(json.dumps({"provenance": stamp.finish(), "rows": rows, "control": alarms}, indent=1), encoding="utf-8")
+    return 0
+
+
+def merge(folder: str) -> int:
+    rows, prov, alarms = {}, {}, None
+    for f in sorted(Path(folder).rglob("kev-real-*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        rows.update(d["rows"])
+        prov = d["provenance"]
+        alarms = d["control"] if d["control"] is not None else alarms
+    n = lambda k: sum(1 for r in rows.values() if r.get(k))         # noqa: E731
+    st = lambda s: sum(1 for r in rows.values() if r["state"] == s)      # noqa: E731
+    line = (f"{st('found')} of {len(rows)} real vulnerable programs recognised ({n('test')} by a real test, {n('version')} by the version they show), {st('missed')} missed, {st('not_tested')} could not be started. "
+            f"Healthy web server: {'silent' if alarms == [] else alarms}.")
+    md = ["# CISA entries tested on real vulnerable software", "", line, "", "`" + provenance.line(prov) + "`" if prov else "", "", "| Entry | Flaw | Result | How | What to do |", "|---|---|---|---|---|"]
+    for c, r in sorted(rows.items()):
+        how = " + ".join(k for k in ("test", "version") if r.get(k)) or r.get("why", "")[:90].replace("|", "/").replace("\n", " ") or ("no ready-made test exists" if r.get("test_kind") == "none exists" else "")
+        md.append(f"| {c} | {kev.pack()['cves'][c]['name'].replace('|', '/')} | {r['state'].replace('_', ' ')} | {how} | {r.get('advice', '').split(': ', 1)[-1].split('. CISA says')[0].replace('|', '/')} |")
+    print("\n".join(md))
+    Path("bench-out").mkdir(exist_ok=True)
+    Path("bench-out/kev-real.json").write_text(json.dumps({"summary": line, "provenance": prov, "rows": rows, "control": alarms}, indent=1), encoding="utf-8")
+    Path("docs/KEV_REAL_SOFTWARE.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(merge(sys.argv[2]) if sys.argv[1] == "merge" else asyncio.run(main(*sys.argv[1:6])))

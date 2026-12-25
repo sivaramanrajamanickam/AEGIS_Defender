@@ -160,6 +160,23 @@ def cmd_host(a):
     return 0
 
 
+def cmd_kev_check(a):
+    """Compare a list of products and versions (phones, routers, firewalls, servers) with CISA's list of exploited flaws. Works offline."""
+    from . import kev
+    try:
+        fs, t, unresolved = kev.inventory_findings(open(a.inventory, encoding="utf-8-sig").read(), a.owner)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: {e}", file=sys.stderr); return 2
+    for f in fs:
+        print(f"[{f.severity.upper()}] {f.title}\n    {f.evidence}\n    Fix: {f.remediation}")
+    print("\n" + kev.summary_line(t))
+    if unresolved:
+        print("NOT CHECKED (the name is not on the list, or is written differently there): " + ", ".join(unresolved))
+    if a.out:
+        open(a.out, "w", encoding="utf-8").write(json.dumps({"summary": t, "not_checked": unresolved, "findings": [f.to_dict() for f in fs]}, indent=1))
+    return 0
+
+
 def cmd_malware(a):
     from .host import runner
     store = Store()
@@ -221,6 +238,9 @@ def main(argv=None):
     m = sp.add_parser("malware-scan", help="Scan a folder (web root, uploads, downloads) for malware indicators")
     m.add_argument("path"); m.add_argument("--authorised-by", default="self"); m.add_argument("--statement", default="Malware scan of folder by its owner")
     m.add_argument("--out"); m.set_defaults(f=cmd_malware)
+    k = sp.add_parser("kev-check", help="Check a list of products and versions against every flaw on CISA's 'known exploited' list (offline)")
+    k.add_argument("--inventory", required=True, help="CSV file with the header vendor,product,version (optional: name)"); k.add_argument("--owner", default="inventory", help="Name shown in the results")
+    k.add_argument("--out", help="Also write the results as JSON here"); k.set_defaults(f=cmd_kev_check)
     lb = sp.add_parser("lab", help="Run the sample vulnerable school app (SAMPLE data, local only) for practice and for checking AEGIS")
     lb.add_argument("--mode", choices=["vulnerable", "secure"], default="vulnerable"); lb.add_argument("--port", type=int, default=8099); lb.set_defaults(f=cmd_lab)
     st = sp.add_parser("selftest", help="Run AEGIS against the sample lab (vulnerable and fixed) and print what it found and missed"); st.add_argument("--no-browser", action="store_true"); st.set_defaults(f=cmd_selftest)

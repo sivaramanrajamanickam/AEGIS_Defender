@@ -115,6 +115,14 @@ def run_host_audit(store: Store, data: dict, authorised_by: str, statement: str,
     tools = [{"tool": "aegis-host", "status": "ok", "detail": f"{len(findings)} findings; {len(na)} items not assessed", "findings": len(findings)}]
     checks = [{"id": "collect", "status": "executed", "detail": ""}, {"id": "privileged", "status": "executed" if admin else "skipped",
                                                                       "detail": "" if admin else "not run as Administrator/root - privileged checks skipped"}]
+    from .. import kev
+    try:                                                     # offline: the rule pack ships with AEGIS
+        fs, tool = kev.host_findings(data)
+    except Exception as e:  # noqa: BLE001 - shown in the report, never hidden
+        fs, tool = [], {"tool": "aegis-kev", "status": "failed", "detail": f"{type(e).__name__}: {e} - the CISA list was NOT checked", "findings": 0}
+    findings += fs
+    tools.append(tool)
+    checks.append({"id": "kev", "status": "executed" if tool["status"] == "ok" else "error", "detail": tool["detail"]})
     if check_cves:
         from .. import intel, vulns
 

@@ -15,6 +15,23 @@ CATS = [("injection", r"sql|xss|inject|redirect|traversal|inclusion|command|ssrf
         ("configuration", r"header|cors|tls|https|csp")]
 
 
+FOUND, MANUAL, MISSED, NOT_TESTED = "found", "manual_required", "missed", "not_tested"
+
+
+def status(rx: str, findings) -> str:
+    """found = AEGIS confirmed it or has strong evidence. manual_required = AEGIS points at the right place but says itself that a person must check: that is
+    neither a detection nor an ordinary miss, so it is counted on its own."""
+    hit = [f for f in findings if re.search(rx, f.rule_id + " " + f.title + " " + f.url + " " + (f.evidence or ""), re.I)]
+    if any(str(getattr(f.verification, "value", f.verification)) != "needs_manual" for f in hit):
+        return FOUND
+    return MANUAL if hit else MISSED
+
+
+def counts(states: dict[str, str], false_alarms: int | None = None) -> dict:
+    v = list(states.values())
+    return {"total": len(v), "found": v.count(FOUND), "manual": v.count(MANUAL), "missed": v.count(MISSED), "not_tested": v.count(NOT_TESTED), "false_alarms": false_alarms}
+
+
 def category(name: str) -> str:
     for c, rx in CATS:
         if re.search(rx, name, re.I):

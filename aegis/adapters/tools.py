@@ -59,6 +59,7 @@ class HttpxPD(Adapter):
 
 class Nuclei(Adapter):
     id, kind, timeout, min_profile = "nuclei", "url", 900, "active_safe"
+    streams = True
     categories = ["web-known-vulns", "web-misconfig", "exposed-panels", "cve-detection"]
 
     def command(self, target, outfile, rps, profile):
@@ -92,6 +93,19 @@ class Nuclei(Adapter):
                 remediation=info.get("remediation", ""), cwe=[str(c) for c in cwe], cve=[str(c).upper() for c in cve],
                 cvss=cls.get("cvss-score"), epss=cls.get("epss-score"), rule_id=f"nuclei:{d.get('template-id')}"))
         return out, []
+
+
+class NucleiKev(Nuclei):
+    """The tests for flaws on CISA's 'known exploited' list, run on their own and first, so the most dangerous ones are never lost when the general run (many thousand tests) hits its time limit.
+    Tests that need a change on the target (tag 'intrusive', e.g. uploading a file) run only in the advanced profile; tests that can stop a service never run."""
+    id, timeout = "nuclei_kev", 1200
+    categories = ["cve-detection"]
+    only: tuple = ()                                              # limit to some entries (used by the test server)
+
+    def command(self, target, outfile, rps, profile):
+        from ..kev import pack
+        skip = "dos,fuzz,bruteforce" + ("" if profile == "advanced" else ",intrusive")
+        return ["nuclei", "-u", target, "-jsonl", "-silent", "-rl", str(max(1, int(rps))), "-c", "10", "-timeout", "10", "-id", ",".join(self.only or pack()["cves"]), "-etags", skip]
 
 
 class Nmap(Adapter):
@@ -380,4 +394,4 @@ class Waybackurls(_History):
         return ["waybackurls", "-no-subs", target]
 
 
-ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP, Katana, Gau, Waybackurls)}
+ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, NucleiKev, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP, Katana, Gau, Waybackurls)}

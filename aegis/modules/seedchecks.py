@@ -416,7 +416,7 @@ async def discover_paths(aud, client, res, label="anonymous") -> list[Finding]:
                 return
             except Exception:
                 return
-        if r is None or r.status_code in (404, 405, 501) or (r.status_code == 200 and soft[0] == 200 and abs(len(r.content) - soft[1]) < 30):
+        if r is None or r.status_code in (404, 405, 501) or (r.status_code in (400, 401, 403) and r.status_code == soft[0]) or (r.status_code == 200 and soft[0] == 200 and abs(len(r.content) - soft[1]) < 30):
             return
         if r.status_code >= 500:
             return

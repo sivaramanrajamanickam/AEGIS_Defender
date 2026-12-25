@@ -32,6 +32,7 @@ class Adapter:
     timeout = 300
     ok_codes = (0,)
     out_name = "out.txt"
+    streams = False                    # True: prints one result per line, so results from before a time limit can be kept
     categories: list[str] = []         # capability categories this tool covers (see coverage.py)
 
     def __init__(self):
@@ -76,14 +77,27 @@ class Adapter:
             else:
                 cmd[0] = binp
             t0 = time.time()
-            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
-                                                        stderr=asyncio.subprocess.PIPE, cwd=workdir)
-            try:
-                out, err = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
-            except asyncio.TimeoutError:
-                proc.kill()
+            with open(os.path.join(tmp, "stdout"), "w+b") as so, open(os.path.join(tmp, "stderr"), "w+b") as se:
+                proc = await asyncio.create_subprocess_exec(*cmd, stdout=so, stderr=se, cwd=workdir)
+                late = False
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=self.timeout)
+                except asyncio.TimeoutError:
+                    late = True
+                    proc.kill()
+                    await proc.wait()
+                so.seek(0)
+                se.seek(0)
+                out, err = so.read(), se.read()
+            if late:                                              # stopped half-way: keep what was already found, and say that the rest was not checked
                 res.status, res.detail = "timeout", f"exceeded {self.timeout}s"
                 res.duration = time.time() - t0
+                if self.streams:
+                    try:
+                        res.findings, res.assets = self.parse(out.decode(errors="replace"), target, "")
+                        res.detail += f"; {len(res.findings)} findings from before the stop are kept, the remaining checks did NOT run"
+                    except Exception:  # noqa: BLE001 - half a line at the end
+                        res.findings, res.assets = [], []
                 return res
             res.duration = time.time() - t0
             raw = out.decode(errors="replace")

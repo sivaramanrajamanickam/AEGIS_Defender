@@ -66,7 +66,8 @@ FILE_PARAM = re.compile(r"(?i)(file|page|path|include|template|doc|document|fold
 URL_PARAM = re.compile(r"(?i)(^|_)(url|uri|link|src|source|target|dest|site|feed|image|img|fetch|callback|host|domain)($|_)")
 PASSWD = re.compile(r"root:[x*!]?:0:0:")
 WININI = re.compile(r"(?i)\[(fonts|extensions|mci extensions)\]")
-TRAVERSALS = ["../../../../../../../../etc/passwd", "....//....//....//....//....//....//....//....//etc/passwd", "/etc/passwd", "../../../../../../../../windows/win.ini"]
+TRAVERSALS = ["../../../../../../../../etc/passwd", "/etc/passwd", "....//....//....//....//....//....//....//....//etc/passwd", "..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd",
+              "%252e%252e%252f" * 8 + "etc%252fpasswd", "../../../../../../../../windows/win.ini"]
 
 
 TIMED = [("sqli", "' AND SLEEP(3)-- ", "' AND SLEEP(0)-- ", "MySQL-style delay"), ("sqli", "'||pg_sleep(3)--", "'||pg_sleep(0)--", "PostgreSQL-style delay"),
@@ -187,8 +188,10 @@ async def _run(aud, client, res, label, cap, out, lst) -> list[Finding]:
                                        evidence=f"Appending a single quote to '{name}' made the page print a database error ({m.group(0)[:60]}). The unmodified request did not.",
                                        impact="An attacker may read or change the database.",
                                        remediation="Use parameterised queries / prepared statements for every database call; never build SQL by string concatenation. Hide database errors from users."))
-            if FILE_PARAM.search(name):
-                for val in TRAVERSALS:
+            if not re.fullmatch(r"(?i)(submit|login|btn|button|token|user_token)", name):
+                own = dict(parse_qsl(urlparse(url).query, keep_blank_values=True)).get(name, "")
+                keep = [own.rsplit("/", 1)[0] + "/" + TRAVERSALS[0]] if "/" in own and "://" not in own else []          # the check may only look at how the value begins
+                for val in (keep + TRAVERSALS if FILE_PARAM.search(name) else TRAVERSALS[:2]):
                     r = await aud.get(_with(url, name, val), client=client)
                     if r is not None and (PASSWD.search(r.text[:300_000]) or WININI.search(r.text[:300_000])) and not PASSWD.search(base_txt):
                         out.append(Finding(title=f"Parameter '{name}' reads files outside its folder (path traversal / file inclusion)", category="injection", severity="high", asset=aud.host, source="aegis-probe",

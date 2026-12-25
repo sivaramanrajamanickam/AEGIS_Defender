@@ -1,102 +1,158 @@
-"""OWASP-style API Vulnerabilities Challenges (cerberauth/api-vulns-challenges) differential benchmark.
-Every challenge server runs twice, in Docker on this machine only (127.0.0.1): --vulnerable=true must be reported (TP, else FN) and --vulnerable=false (the FIXED
-version of the same API) must NOT be reported (else FP). Only when the scan of the fixed copy completed without error does it count as a true negative: a scan that
-crashed or was skipped is shown as 'not tested', never as a pass.
-The endpoint list is taken from each challenge's README (like an API description). The expected finding family is NOT given to AEGIS."""
+"""OWASP-style API Vulnerabilities Challenges (cerberauth/api-vulns-challenges): all 119, each server run twice on this machine only (127.0.0.1).
+--vulnerable=true must be reported; --vulnerable=false (the FIXED version of the same API) must NOT be reported, else it is a false alarm. A scan that crashed or was
+skipped is 'not tested', never a pass. What is and is not covered is written down in bench/api_manifest.py; the score is always out of 119."""
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
-import subprocess
+import subprocess  # nosec B404 - fixed docker commands
 import sys
 import time
 
 from aegis.modules.auth import Account, AuthConfig
 from aegis.modules.web import WebAuditor
+from bench import provenance, scoring
+from bench.api_manifest import MANIFEST
 from bench.run_bench import guard
 
-G = lambda p, *a: {"method": "GET", "path": p, "params": list(a)}      # noqa: E731
-P = lambda p, *a: {"method": "POST", "path": p, "params": list(a)}     # noqa: E731
-CH = {
-    "injection-sql-error-based": ([G("/users", "name"), P("/search", "name")], r"probe:sqli"),
-    "injection-command-reflected": ([G("/ping", "host")], r"probe:cmdi"),
-    "open-redirect": ([G("/login", "redirect_uri"), G("/logout", "next")], r"probe:redirect"),
-    "injection-xxe": ([P("/contact")], r"probe:xxe"),
-    "injection-crlf-response-splitting": ([G("/locale", "lang")], r"probe:crlf"),
-    "ssrf-oast": ([G("/import", "url"), P("/import", "url")], r"ssrf:probe"),
-    "cors-weak-origin-validation": ([G(f"/cors/{x}") for x in ("wildcard", "reflection", "null-origin", "suffix-match", "prefix-match", "wildcard-credentials")], r"cors:(reflect|null|suffix|prefix|wildcard)"),
-    "http-trace-track-enabled": ([], r"methods:trace"),
-    "rate-limit-missing": ([P("/login", "username", "password"), P("/reset-password", "email"), P("/verify-otp", "code")], r"ratelimit:login"),
-    "graphql-misconfigurations": ([], r"graphql:"),
-    "http-weak-security-headers": ([G(f"/{x}") for x in ("csp-unsafe-inline", "hsts-short-max-age", "permissions-policy-missing", "referrer-policy-unsafe-url")], r"hdr:(csp-unsafe-inline|referrer-policy-unsafe|hsts-short|permissions-policy-missing):/(csp-unsafe-inline|hsts-short-max-age|permissions-policy-missing|referrer-policy-unsafe-url)"),
-    "verbose-errors-version-disclosure": ([G("/users"), G("/users/abc")], r"generator|stack|verbose|version|trace"),
-    "response-sensitive-data-exposure": ([G("/users/1"), G("/config")], r"api:sensitive|sensitive"),
-    "exposed-files-base-path": ([G("/api/v1/items")], r"exposed:.*(\.env|\.bak|actuator|heapdump)|dirlist"),
-    "auth-unauthenticated-endpoint": ([G("/account")], r"access:api-anon"),
-}
+NATIVE = os.environ.get("BENCH_NATIVE_BIN", "")       # a folder with the challenge programs already built: used for quick checks without Docker
+QUIET = re.compile(r"^(access:|jwt:(?!authz|in-storage)|probe:|cache:|api:unauth|auth:anon)")
 
 
-def sh(*a, **k):
-    return subprocess.run(a, capture_output=True, text=True, **k)
+async def sh(*a, timeout=600):
+    p = await asyncio.create_subprocess_exec(*a, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        o, e = await asyncio.wait_for(p.communicate(), timeout)
+    except asyncio.TimeoutError:
+        p.kill()
+        return 124, "", "timeout"
+    return p.returncode, o.decode(errors="replace"), e.decode(errors="replace")
 
 
-async def scan(base, seeds):
-    cfg = AuthConfig([], "", "form", write_approved=True, manifest={"disposable": True})
-    wa = WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 40, "seeds": seeds}, auth_cfg=cfg)
-    await asyncio.wait_for(wa.run(), 200)
+class Server:
+    def __init__(self, root, name, vulnerable, port, c):
+        self.root, self.name, self.vuln, self.port, self.c = root, name, vulnerable, port, c
+        self.box, self.proc = f"apich-{name}-{port}", None
+
+    async def token(self):
+        flag = f"--vulnerable={'true' if self.vuln else 'false'}"
+        if NATIVE:
+            rc, o, _ = await sh("env", "-C", f"{self.root}/challenges/{self.name}", f"{NATIVE}/{self.name}", "jwt", flag, timeout=30)
+        else:
+            rc, o, _ = await sh("docker", "run", "--rm", f"apich/{self.name}", "jwt", flag, timeout=60)
+        m = re.search(r"eyJ[\w-]+\.[\w-]*\.[\w-]*", o)
+        return m.group(0) if rc == 0 and m else ""
+
+    async def __aenter__(self):
+        v = "true" if self.vuln else "false"
+        if NATIVE:
+            self.proc = subprocess.Popen([f"{NATIVE}/{self.name}", "serve", "-p", str(self.port), f"--vulnerable={v}"], cwd=f"{self.root}/challenges/{self.name}", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # nosec B603
+        else:
+            await sh("docker", "rm", "-f", self.box)
+            extra = ["-e", f"VULNERABLE={v}", f"apich/{self.name}"] if self.c.get("env") else [f"apich/{self.name}", "serve", f"--vulnerable={v}"]
+            rc, _, e = await sh("docker", "run", "-d", "--memory", "300m", "--name", self.box, "-p", f"127.0.0.1:{self.port}:8080", *extra)
+            if rc:
+                raise RuntimeError(f"not started: {e.strip()[-100:]}")
+        for _ in range(40):
+            if (await sh("curl", "-sk", "-o", "/dev/null", f"{self.c.get('scheme', 'http')}://127.0.0.1:{self.port}/", timeout=10))[0] == 0:
+                return self
+            await asyncio.sleep(0.5)
+        raise RuntimeError("not started: no answer")
+
+    async def __aexit__(self, *a):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+        else:
+            await sh("docker", "rm", "-f", self.box)
+
+
+async def scan(srv, c):
+    base = f"{c.get('scheme', 'http')}://127.0.0.1:{srv.port}"
+    accts = []
+    for n, b in enumerate(c.get("bearer", [])):
+        tok = await srv.token() if b == "jwt" else b
+        if not tok:
+            raise RuntimeError("no sample token")
+        accts.append(Account("admin" if "admin" in b else f"user{n + 1}", "", "", bearer=tok))
+    cfg = AuthConfig(accts, "", "form", write_approved=True, manifest={"disposable": True}, allow_invalid_tls=True)
+    wa = WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 12, "max_depth": 2, "max_seconds": 30, "seeds": c.get("seeds", [])}, auth_cfg=cfg)
+    await asyncio.wait_for(wa.run(), 240)
     return wa.findings
 
 
-def up(name, vulnerable, port):
-    sh("docker", "rm", "-f", f"apich-{name}")
-    r = sh("docker", "run", "-d", "--name", f"apich-{name}", "-p", f"127.0.0.1:{port}:8080", f"apich/{name}", "serve", f"--vulnerable={'true' if vulnerable else 'false'}")
-    if r.returncode:
-        return False
-    for _ in range(30):
-        if sh("curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{port}/").returncode == 0:
-            return True
-        time.sleep(1)
-    return False
-
-
-def main(root, names):
-    results = {}
-    for name in names:
-        seeds, rx = CH[name]
-        b = sh("docker", "build", "-q", "-t", f"apich/{name}", "-f", f"{root}/challenges/{name}/Dockerfile", root)
-        if b.returncode:
-            print(f"  {name:38} BUILD FAILED (not tested): {b.stderr.strip()[-150:]}")
-            results[name] = {"built": False}
-            continue
-        row = {"built": True}
-        for mode, vuln in (("vulnerable", True), ("fixed", False)):
-            if not up(name, vuln, 8180):
-                row[mode] = "not started"
+async def one(root, name, c, port):
+    if c["status"] in ("unsupported", "manual"):
+        return name, {"state": scoring.NOT_TESTED if c["status"] == "unsupported" else scoring.MANUAL, "why": c["reason"]}
+    if not NATIVE:
+        rc, _, e = await sh("docker", "build", "-q", "-t", f"apich/{name}", "-f", f"{root}/challenges/{name}/Dockerfile", root)
+        if rc:
+            return name, {"state": scoring.NOT_TESTED, "why": f"build failed: {e.strip()[-120:]}"}
+    row = {}
+    for mode, vuln in (("vulnerable", True), ("fixed", False)):
+        try:
+            async with Server(root, name, vuln, port, c) as srv:
+                fs = await scan(srv, c)
+            if c["status"] == "control":
+                row[mode] = [f.rule_id for f in fs if QUIET.search(f.rule_id) and f.severity in ("medium", "high", "critical")]
                 continue
-            try:
-                fs = asyncio.run(scan("http://127.0.0.1:8180", seeds))
-                hit = [f.rule_id for f in fs if re.search(rx, f.rule_id + " " + f.title, re.I)]
-                row[mode] = {"hit": bool(hit), "rules": hit[:3]}
-            except Exception as e:  # noqa: BLE001 - shown, never hidden
-                row[mode] = f"scan error {type(e).__name__}: {e}"
-            finally:
-                sh("docker", "rm", "-f", f"apich-{name}")
-        results[name] = row
-        v, f = row.get("vulnerable"), row.get("fixed")
-        tp = isinstance(v, dict) and v["hit"]
-        fp = isinstance(f, dict) and f["hit"]
-        tn = isinstance(f, dict) and not f["hit"]
-        print(f"  {name:38} vulnerable: {'FOUND ' if tp else 'missed' if isinstance(v, dict) else v}  fixed: {'FALSE ALARM' if fp else 'clean' if tn else f}  {(f if fp else v).get('rules', '') if isinstance(f if fp else v, dict) else ''}")
-    tp = sum(1 for r in results.values() if isinstance(r.get("vulnerable"), dict) and r["vulnerable"]["hit"])
-    fn = sum(1 for r in results.values() if isinstance(r.get("vulnerable"), dict) and not r["vulnerable"]["hit"])
-    fp = sum(1 for r in results.values() if isinstance(r.get("fixed"), dict) and r["fixed"]["hit"])
-    tn = sum(1 for r in results.values() if isinstance(r.get("fixed"), dict) and not r["fixed"]["hit"])
-    nt = sum(1 for r in results.values() if not (isinstance(r.get("vulnerable"), dict) and isinstance(r.get("fixed"), dict)))
-    print(f"\n  TP {tp}  FN {fn}  FP {fp}  TN {tn}  not-tested {nt}   (recall {tp / max(tp + fn, 1):.0%}, precision {tp / max(tp + fp, 1):.0%})")
-    print("RESULT-JSON " + json.dumps({"target": "api-challenges", "found": {n: bool(isinstance(r.get('vulnerable'), dict) and r['vulnerable']['hit']) for n, r in results.items()}}))
+            hit = [f for f in fs if re.search(c["expect"], f.rule_id, re.I)]
+            row[mode] = [f.rule_id for f in hit][:3]
+            if vuln:
+                row["state"] = scoring.status("", hit) if hit else scoring.MISSED
+        except Exception as e:  # noqa: BLE001 - shown, never hidden
+            row[f"{mode}_error"] = f"{type(e).__name__}: {str(e)[:120]}"
+    if c["status"] == "control":
+        bad = sorted(set(row.get("vulnerable", []) + row.get("fixed", [])))
+        row = {"control": True, "alarms": bad, "state": "control", "why": row.get("vulnerable_error") or row.get("fixed_error") or ""}
+    elif "state" not in row:
+        row.update(state=scoring.NOT_TESTED, why=row.get("vulnerable_error", ""))
+    return name, row
+
+
+async def main(root, names="all", workers=4):
+    pick = list(MANIFEST) if names == "all" else names.split(",")
+    here = sorted(d for d in os.listdir(f"{root}/challenges") if os.path.isdir(f"{root}/challenges/{d}"))
+    unknown, gone = sorted(set(here) - set(MANIFEST)), sorted(set(MANIFEST) - set(here))
+    if unknown or gone:
+        print(f"  NOTE: the collection changed. Not in the manifest yet: {unknown or 'none'}; no longer in the collection: {gone or 'none'}")
+    stamp = provenance.Stamp("api-challenges", MANIFEST)
+    ports: asyncio.Queue = asyncio.Queue()
+    for i in range(int(workers)):
+        ports.put_nowait(int(os.environ.get("BENCH_PORT", "8180")) + i)
+
+    async def job(n):
+        port = await ports.get()
+        t0 = time.time()
+        try:
+            r = await one(root, n, MANIFEST[n], port)
+        finally:
+            ports.put_nowait(port)
+        d = r[1]
+        fixed = "FALSE ALARM " + ",".join(d["fixed"]) if d.get("fixed") else "clean" if "fixed" in d else d.get("fixed_error", "")
+        print(f"  {n:40} {d['state']:16} {','.join(d.get('vulnerable', [])) or d.get('why', '')[:110]}" + (f" | fixed copy: {fixed}" if fixed else "") + (f" | alarms on a secure API: {d['alarms'] or 'none'}" if d.get("control") else "")
+              + (f"  ({time.time() - t0:.0f}s)" if time.time() - t0 > 1 else ""), flush=True)
+        return r
+    rows = dict(await asyncio.gather(*[job(n) for n in pick]))
+    for n in unknown if names == "all" else []:
+        rows[n] = {"state": scoring.NOT_TESTED, "why": "new in the collection"}
+    states = {n: r["state"] for n, r in sorted(rows.items()) if r["state"] != "control"}
+    controls = {n: r for n, r in rows.items() if r["state"] == "control"}
+    fp = [n for n, r in rows.items() if r.get("fixed") or r.get("alarms")]
+    tn = [n for n, r in rows.items() if ("fixed" in r and not r["fixed"]) or (r.get("control") and not r["alarms"] and not r["why"])]
+    c = scoring.counts(states, len(fp))
+    print(f"\n  SCORE: {c['found']} of {len(rows)} challenges found, {c['manual']} need a person, {c['missed']} missed, {c['not_tested']} not tested, {len(controls)} are secure APIs with nothing to find. "
+          f"False alarms on fixed or secure copies: {len(fp)} {fp or ''}; quiet on {len(tn)}.")
+    for ln in scoring.regress("api-challenges", {n: s == scoring.FOUND for n, s in states.items()}) if names == "all" else []:
+        print("  " + ln)
+    out = {"target": "api-challenges", "provenance": stamp.finish(), "counts": c, "challenges_in_collection": len(rows), "states": states, "quiet_on": sorted(tn), "false_alarms": fp, "found": {n: s == scoring.FOUND for n, s in states.items()},
+           "details": {n: r for n, r in rows.items()}}
+    provenance.save("api-challenges", out)
+    print("RESULT-JSON " + json.dumps({k: v for k, v in out.items() if k != "details"}))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2].split(",") if len(sys.argv) > 2 and sys.argv[2] != "all" else list(CH)))
+    sys.exit(asyncio.run(main(*sys.argv[1:4])))

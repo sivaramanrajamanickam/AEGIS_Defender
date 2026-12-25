@@ -155,6 +155,9 @@ def lab_negative():
     from aegis.lab.selftest import scan_lab
     from aegis.lab.app import LAB_FLAWS
     from bench import scoring
+    from bench import provenance
+    stamp = provenance.Stamp("lab", sorted(LAB_FLAWS), "the target is part of the AEGIS repository, so its version is the AEGIS commit")
+    stamp.d["target_version"] = "aegis " + stamp.d["aegis_commit"][:7]
     vuln, _ = scan_lab("vulnerable")
     sec, _ = scan_lab("secure")
     vr, sr = [f.rule_id for f in vuln.findings], [f.rule_id for f in sec.findings]
@@ -173,7 +176,9 @@ def lab_negative():
         print("  FALSE ALARM on the fixed app:", f.severity, f.rule_id)
     for line in scoring.regress("lab", dict(res)):
         print("  " + line)
-    print("RESULT-JSON " + json.dumps({"target": "lab", "found": dict(res), "metrics": sc}))
+    states = {k: scoring.FOUND if ok else scoring.MISSED for k, ok in res}
+    provenance.save("lab", {"target": "lab", "provenance": stamp.finish(), "counts": scoring.counts(states, fp), "states": states, "found": dict(res), "metrics": sc})
+    print("RESULT-JSON " + json.dumps({"target": "lab", "provenance": stamp.d, "found": dict(res), "metrics": sc}))
     return 0 if fp == 0 and all(ok for _, ok in res) else 1
 
 
@@ -231,6 +236,8 @@ def main(kind, base):
     if kind == "lab":
         return lab_negative()
     cfg, expect = {"juice": juice, "crapi": crapi, "dvwa": dvwa, "nodegoat": nodegoat, "webgoat": webgoat, "dvga": dvga, "vampi": vampi, "wrongsecrets": wrongsecrets, "nua1": nua1, "nua2": nua2, "nua3": nua3, "nua4": nua4, "nua5": nua5}[kind](base)
+    from bench import provenance, scoring
+    stamp = provenance.Stamp(kind, expect)
     t0 = time.time()
     wa = asyncio.run(WebAuditor(guard(), base, "advanced", crawl={"enabled": True, "max_pages": 40, "max_depth": 3, "max_seconds": 150, "js": True}, auth_cfg=cfg).run())
     print(f"\n===== AEGIS vs {kind} ({base}) - {time.time() - t0:.0f}s, {len(wa.findings)} findings =====")
@@ -256,14 +263,12 @@ def main(kind, base):
     for f in sorted(wa.findings, key=lambda f: (order.get(f.severity, 5), f.rule_id)):
         print(f"  {f.severity:8} {str(f.verification):13} {f.rule_id[:60]:60} {f.title[:110]}")
     print("\nKNOWN WEAKNESSES OF THIS TARGET vs WHAT AEGIS REPORTED:")
-    hits = 0
-    for name, rx in expect:
-        ok = any(re.search(rx, f.rule_id + " " + f.title + " " + f.url + " " + (f.evidence or ""), re.I) for f in wa.findings)
-        hits += ok
-        print(f"  {'FOUND ' if ok else 'missed'}  {name}")
-    print(f"\n  SCORE: {hits}/{len(expect)} of the listed known weaknesses were reported (this list is NOT all of the target's flaws)")
-    from bench import scoring
-    res = [(n, any(re.search(rx, f.rule_id + " " + f.title + " " + f.url + " " + (f.evidence or ""), re.I) for f in wa.findings)) for n, rx in expect]
+    states = {name: scoring.status(rx, wa.findings) for name, rx in expect}
+    for name, st in states.items():
+        print(f"  {({'found': 'FOUND ', 'manual_required': 'MANUAL', 'missed': 'missed'})[st]}  {name}")
+    cnt = scoring.counts(states)
+    print(f"\n  SCORE: {cnt['found']}/{cnt['total']} of the listed known weaknesses were found; {cnt['manual']} more were pointed at but need a person to confirm (this list is NOT all of the target's flaws)")
+    res = [(n, st == scoring.FOUND) for n, st in states.items()]
     scoring.show(scoring.score(res), kind)
     for line in scoring.regress(kind, dict(res)):
         print("  " + line)
@@ -271,9 +276,14 @@ def main(kind, base):
     print(f"  unclassified high/critical findings (need a human look, NOT called false positives): {len(covered)}")
     for f in covered[:12]:
         print(f"      {f.severity:8} {f.rule_id[:70]}")
-    os.makedirs("bench-out", exist_ok=True)
-    json.dump({"target": kind, "found": dict(res), "metrics": scoring.score(res)}, open(f"bench-out/{kind}.json", "w"), indent=1)
-    print("RESULT-JSON " + json.dumps({"target": kind, "found": dict(res)}))
+    by_engine = {}
+    for f in wa.findings:
+        by_engine[f.source] = by_engine.get(f.source, 0) + 1
+    signed = sum(1 for s in wa.assets if s["type"] == "auth_session" and s["ok"])
+    skipped = {c.id: c.detail for c in wa.checks if c.status != "executed"}
+    provenance.save(kind, {"target": kind, "provenance": stamp.finish(), "counts": cnt, "states": states, "found": dict(res), "metrics": scoring.score(res), "findings_by_engine": by_engine,
+                           "signed_in_accounts": signed, "checks_not_run": skipped, "requests_note": wa.details.get("stateful", "")})
+    print("RESULT-JSON " + json.dumps({"target": kind, "provenance": stamp.d, "states": states, "found": dict(res)}))
     from aegis.remediation import guide_for
     print("\nHOW TO FIX (first steps, per reported item):")
     shown = set()

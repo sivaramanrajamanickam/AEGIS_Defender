@@ -54,6 +54,7 @@ HOST_CAPABILITIES = [
     ("host-network", "Listening services / network exposure", ["host:collect"], "", "Local view; confirm from outside with an external scan"),
     ("host-privileged", "Elevated-rights collection (BitLocker, Secure Boot, SMB, root-only files)", ["host:privileged"], "run as Administrator / root", "Skipped items are listed explicitly"),
     ("host-apps", "Known CVEs in installed software", ["host:vulns"], "internet access (NVD / OSV.dev)", "Windows: only ~25 common applications are matched (others not assessed); Linux: all Debian/Ubuntu/Alpine packages via OSV. Name-to-product matching is heuristic"),
+    ("host-kev", "Flaws criminals are using right now (CISA known-exploited list, every entry)", ["host:kev"], "Windows PC audit, or `aegis kev-check --inventory`", "By version, Windows build or update date; needs the product and version to be known. Does not prove a flaw can be reached"),
     ("host-behaviour", "Insider threat / live behaviour monitoring", [], "Wazuh/osquery agent over time", "NOT IMPLEMENTED: point-in-time audit only"),
 ]
 

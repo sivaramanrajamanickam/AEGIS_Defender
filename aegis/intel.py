@@ -76,13 +76,33 @@ def tech_tokens(assets: list[dict], findings: list[Finding]) -> dict[str, str]:
     return out
 
 
+DISTRO = re.compile(r"(?i)ubuntu|debian|red ?hat|centos|rocky|almalinux|\.el\d|\+deb|suse|fedora")
+
+
 def kev_stack_findings(assets, findings, kev: list[dict], asset: str, recent_days: int = 365, per_tech: int = 5) -> list[Finding]:
     """Flag KEV entries (recently added) for products the target appears to run.
     Version is usually unknown, so these are 'needs manual verification', never 'confirmed'."""
     out: list[Finding] = []
+    from . import kev as kevmod
+    from .vulns import web_stack
+    texts = [str(t) for a in assets if a.get("type") == "http_service" for t in list(a.get("tech", [])) + [a.get("server", "")]] + [f.evidence for f in findings if f.rule_id.startswith("disc:")]
+    versioned = set()
+    for it in web_stack(texts):                              # version visible: compare it with the affected ranges instead of guessing
+        _, _, _, vendor, product = it["cpe"].split(":")[:5]
+        res = kevmod.match(vendor, product, it["version"])
+        if res or (vendor, product) not in kevmod.products():
+            versioned.add(it["friendly"].lower())
+            fs = kevmod._finding(asset, asset, it["friendly"], it["version"], res, "aegis-intel", (vendor, product))
+            if DISTRO.search(" ".join(t for t in texts if it["version"] in t)):       # Ubuntu, Red Hat... repair the flaw but keep the old number
+                for f in fs:
+                    f.verification, f.confidence = Verification.NEEDS_MANUAL.value, "low"
+                    f.evidence += " The page also names a Linux distribution: these often repair flaws without raising the version number, so check the installed package before acting."
+            out += fs
     cutoff = (dt.date.today() - dt.timedelta(days=recent_days)).isoformat()
     for token, seen in tech_tokens(assets, findings).items():
         names = ALIASES[token]
+        if any(n in v or v in n for n in names for v in versioned) or any(token in v for v in versioned):
+            continue
         hits = [k for k in kev if any(n in (k.get("vendorProject", "") + " " + k.get("product", "")).lower() for n in names)
                 and k.get("dateAdded", "") >= cutoff]
         hits.sort(key=lambda k: k.get("dateAdded", ""), reverse=True)

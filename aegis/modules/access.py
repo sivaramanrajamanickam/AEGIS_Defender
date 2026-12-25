@@ -255,52 +255,6 @@ def jwt_findings(aud, label: str, s) -> list[Finding]:
     return out
 
 
-async def jwt_none_test(aud, label: str, s, res) -> tuple[list[Finding], str]:
-    """Advanced profile only. Does the server accept an UNSIGNED copy of the signed-in user's token? (GET only, no cookies.)
-    Picks an endpoint that REALLY needs the login: refuses a garbage token and a missing token, accepts the real token."""
-    aud.g.require_profile("advanced")
-    token = s.token or getattr(s.account, "bearer", "")
-    if not (token and token.count(".") == 2):
-        return [], "no JWT to test"
-    try:
-        hdr, pl, _ = decode_jwt(token)
-    except Exception:
-        return [], "token not decodable"
-    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":")).encode()).rstrip(b"=").decode()    # noqa: E731
-    forged = enc({**hdr, "alg": "none"}) + "." + enc(pl) + "."
-    garbage = token[:-6] + "AAAAAA"
-    cand = []
-    if aud.auth_cfg.verify_url:
-        cand.append(aud.auth_cfg.verify_url if aud.auth_cfg.verify_url.startswith("http") else aud.base + "/" + aud.auth_cfg.verify_url.lstrip("/"))
-    cand += [u for u in sorted(res.api_urls) if urlparse(u).path.startswith(("/rest/", "/api/", "/identity/", "/workshop/", "/v1/", "/v2/")) and "/socket.io" not in u]
-    for p in ("/rest/user/whoami", "/api/me", "/api/v1/me", "/identity/api/v2/user/dashboard", "/api/user", "/api/users/me"):
-        if aud.base + p not in cand:
-            cand.append(aud.base + p)
-
-    async def call(url, tok):
-        async with auth._new_client({"Authorization": "Bearer " + tok} if tok else {}, verify=not aud.auth_cfg.allow_invalid_tls) as c:
-            return await aud.get(url, client=c)
-    tried = 0
-    for url in cand[:12]:
-        real = await call(url, token)
-        if not _body_ok(real):
-            continue
-        none_tok, bad = await call(url, ""), await call(url, garbage)
-        if _body_ok(none_tok) or _body_ok(bad):
-            continue                                         # endpoint does not really require a valid token: cannot judge with it
-        tried += 1
-        fake = await call(url, forged)
-        if _body_ok(fake):
-            return [Finding(title=f"Server accepts an UNSIGNED login token ({urlparse(url).path})", category="session", severity="critical", asset=aud.host, source="aegis-access", url=url,
-                            rule_id=f"jwt:none-accepted:{label}", confidence="high", verification=V.CONFIRMED.value, cwe=["CWE-347", "CWE-345"],
-                            evidence="The endpoint refuses a missing token and a token with a damaged signature, but answered HTTP 200 to a copy of the signed-in token with the signature removed and 'alg' set to 'none'.",
-                            impact="Anyone can forge a login token for any user, including administrators, without knowing any secret.",
-                            remediation="Reject tokens with alg 'none' and always verify the signature with a fixed, expected algorithm on the server (update the JWT library).")], "unsigned token ACCEPTED"
-        if tried >= 2:
-            break
-    return [], ("unsigned token refused (good)" if tried else "no endpoint that clearly needs the token was found: test inconclusive")
-
-
 # ------------------------------------------------------------------------------------------ OpenAPI ---
 SPEC_PATHS = ("/openapi.json", "/swagger.json", "/v3/api-docs", "/api-docs", "/api/openapi.json", "/swagger/v1/swagger.json")
 

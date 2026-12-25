@@ -6,7 +6,7 @@ permissions:
 jobs:
   api-challenges:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,3 +16,8 @@ jobs:
         run: git clone --depth 1 https://github.com/cerberauth/api-vulns-challenges.git /tmp/avc
       - name: Differential run (vulnerable must be found, fixed must stay clean)
         run: python -m bench.api_challenges /tmp/avc all
+        env: {BENCH_TARGET_REPO: /tmp/avc}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "result-api-challenges", path: bench-out/, if-no-files-found: ignore}
+

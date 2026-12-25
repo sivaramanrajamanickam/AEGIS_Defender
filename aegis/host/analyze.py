@@ -237,11 +237,11 @@ def _windows(d: dict) -> tuple[list[Finding], list[dict]]:
         out.append(_f(h, "NetBIOS over TCP/IP is enabled", "host:win:netbios", "low", evidence=", ".join(nr["netbios_enabled_adapters"])[:200], impact="Name-poisoning attacks on the local network.", fix="Disable NetBIOS over TCP/IP on adapters."))
     # accounts
     for u in d.get("local_users") or []:
-        if _b(u.get("enabled")) and str(u.get("sid", "")).endswith("-501"):
+        if _b(u.get("enabled")) and str(u.get("sid", "")).endswith("-500"):
             out.append(_f(h, "Built-in Administrator account is enabled", "host:win:builtin-admin", "medium", evidence=f"{u.get('name')} enabled", impact="A well-known account name is a brute-force target.", fix="Disable it and use a named admin account."))
         if _b(u.get("enabled")) and str(u.get("sid", "")).endswith("-501") is False and _b(u.get("password_required")) is False:
             out.append(_f(h, f"Account '{u.get('name')}' is enabled without a password requirement", "host:win:no-password-required", "high", evidence=f"PasswordRequired=False for {u.get('name')}", impact="Anyone can sign in locally or via shares.", fix="Require a password or disable the account."))
-        if _b(u.get("enabled")) and str(u.get("sid", "")).endswith("-501") is False and str(u.get("name")).lower() == "guest":
+        if _b(u.get("enabled")) and (str(u.get("sid", "")).endswith("-501") or str(u.get("name")).lower() == "guest"):
             out.append(_f(h, "Guest account is enabled", "host:win:guest", "medium", evidence="Guest enabled", impact="Unauthenticated access to resources.", fix="Disable the Guest account."))
     admins = [a for a in d.get("local_admins") or []]
     if len(admins) > 2:

@@ -168,6 +168,10 @@ class WebAuditor:
                 except ScopeError:
                     return r          # do not follow out of scope; return the redirect itself
                 url = nxt
+                if method == "POST" and r.status_code in (301, 302, 303):     # like a browser: the answer page after a form is fetched with GET, not posted again
+                    method = "GET"
+                    for k in ("data", "json", "content", "files"):
+                        kw.pop(k, None)
                 continue
             return r
         return r
@@ -230,6 +234,8 @@ class WebAuditor:
             else:
                 self.checks.append(CheckRecord("authenticated", "authenticated", "skipped", "no test account supplied: only what a visitor can reach was assessed"))
             steps.append(("param-probes", "injection", "advanced", self.check_probes))
+            steps.append(("stateful", "injection", "advanced", self.check_stateful))
+            steps.append(("proxy-cache", "access-control", "advanced", self.check_edge))
             if self.crawl_opts.get("js"):
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
             try:
@@ -352,16 +358,16 @@ class WebAuditor:
             self.details["authenticated"] += " Only one working account: access-control comparison between users/roles NOT performed (needs two accounts, e.g. user and admin)."
         if not self._auth:
             self.details["authenticated"] = self.details.get("authenticated", "") + " No account could be logged in, so nothing behind the login was assessed."
-        from . import access
+        from . import access, tokens
         for label, (s, res) in self._auth.items():
             self.findings += await access.openapi_discover(self, label, s, res)
             self.findings += await access.bola_neighbours(self, label, s, res)
             self.findings += await access.anonymous_api(self, label, s, res)
             self.findings += access.jwt_findings(self, label, s)
             try:
-                fs, note = await access.jwt_none_test(self, label, s, res)
+                fs, note = await tokens.forge_tests(self, label, s, res)
                 self.findings += fs
-                self.details["authenticated"] += f" [{label}] unsigned-token test: {note}."
+                self.details["authenticated"] += f" [{label}] forged-token test: {note}."
             except ScopeError:
                 pass                                          # advanced profile not authorised: test not run
         if len(self._auth) >= 2:
@@ -374,6 +380,18 @@ class WebAuditor:
             self.details["authenticated"] += " [" + summary + "]"
             if table:
                 self.assets.append({"type": "access_matrix", "value": "identity x resource", "matrix": table})
+
+    async def check_edge(self):
+        from . import edge
+        fs, note = await edge.run(self)
+        self.findings += fs
+        self.details["proxy-cache"] = note
+
+    async def check_stateful(self):
+        from . import stateful
+        fs, note = await stateful.run(self)
+        self.findings += fs
+        self.details["stateful"] = note
 
     async def check_domxss(self):
         from . import domxss, auth
@@ -395,6 +413,10 @@ class WebAuditor:
         n = pf = 0
         from . import seedchecks as _sc
         guessed = 0
+        from . import stateful
+        mined = 0
+        for _, _, res in sources:
+            mined += stateful.mine_scripts(res, self.base, stateful.inline_scripts(res) + [(self.base + "/", t) for t in self.js_texts])
         for label, cl, res in sources:
             try:
                 self.findings += await _sc.discover_paths(self, cl, res, label)
@@ -432,7 +454,7 @@ class WebAuditor:
             fs3, nf3 = await probes.run_posts(self, cl, res, label)
             self.findings += fs3
             pf += nf3
-        self.details["param-probes"] = (f"{guessed} parameter names guessed on crawled pages (answered differently with them); " if guessed else "") + (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
+        self.details["param-probes"] = (f"{mined} endpoints read from the site's own scripts; " if mined else "") + (f"{guessed} parameter names guessed on crawled pages (answered differently with them); " if guessed else "") + (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
 
     async def fresh_headers(self) -> tuple[dict, str]:
         """A NEW login for the first working account, as request headers for an external scanner (ZAP).
@@ -472,12 +494,17 @@ class WebAuditor:
     def _tech(self) -> list[str]:
         h, t = self.home.headers, self.home_text
         tech = []
-        for k in ("server", "x-powered-by", "x-generator", "x-aspnet-version"):
+        for k in ("server", "x-powered-by", "x-generator", "x-aspnet-version", "x-jenkins", "x-owa-version"):
             if h.get(k):
                 tech.append(f"{k}: {h[k]}")
         m = re.search(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)', t, re.I)
         if m:
             tech.append("generator: " + m.group(1))
+        for label, rx in (("confluence version", r'<meta[^>]+name="ajs-version-number"[^>]+content="([\d.]+)"'), ("teamcity version", r"TeamCity(?:</a>)?\s+(?:Enterprise|Professional)?\s*(?:Version )?(\d{4}\.\d+(?:\.\d+)?)"),
+                          ("grafana version", r'"buildInfo":\{[^}]*"version":"([\d.]+)')):
+            m = re.search(rx, t)
+            if m:
+                tech.append(f"{label}: {m.group(1)}")
         if "wp-content" in t:
             tech.append("WordPress")
         return tech

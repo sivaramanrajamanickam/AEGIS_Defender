@@ -13,3 +13,4 @@ build/
 .pytest_cache/
 .aegis_token
 /tools/bin/
+bench-out/

@@ -29,7 +29,7 @@ $r.firewall = @(Get-NetFirewallProfile | ForEach-Object { [ordered]@{ name = "$(
 # --- antivirus / Defender -----------------------------------------------------------------------------------------------
 $mp = Get-MpComputerStatus
 $r.defender = if ($mp) { [ordered]@{ present = $true; service = $mp.AMServiceEnabled; antivirus = $mp.AntivirusEnabled; realtime = $mp.RealTimeProtectionEnabled;
-        signature_age_days = $mp.AntivirusSignatureAge; tamper_protected = $mp.IsTamperProtected; quick_scan_age_days = $mp.QuickScanAge; full_scan_age_days = $mp.FullScanAge } } else { [ordered]@{ present = $false } }
+        signature_age_days = $mp.AntivirusSignatureAge; engine_version = "$($mp.AMEngineVersion)"; product_version = "$($mp.AMProductVersion)"; tamper_protected = $mp.IsTamperProtected; quick_scan_age_days = $mp.QuickScanAge; full_scan_age_days = $mp.FullScanAge } } else { [ordered]@{ present = $false } }
 $r.antivirus_products = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | ForEach-Object { [ordered]@{ name = $_.displayName; state = $_.productState } })
 $r.threat_history = @(Get-MpThreatDetection | Select-Object -First 25 | ForEach-Object { [ordered]@{ threat_id = $_.ThreatID; when = if ($_.InitialDetectionTime) { $_.InitialDetectionTime.ToString("o") } else { $null };
         resources = @($_.Resources | Select-Object -First 3); action_success = $_.ActionSuccess } })

@@ -27,7 +27,7 @@ aegis = "aegis.cli:main"
 include = ["aegis*"]
 
 [tool.setuptools.package-data]
-aegis = ["web/static/*", "templates/*", "registry/*.yaml", "host/*.ps1", "host/*.json"]
+aegis = ["web/static/*", "templates/*", "registry/*.yaml", "host/*.ps1", "host/*.json", "*.json.gz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

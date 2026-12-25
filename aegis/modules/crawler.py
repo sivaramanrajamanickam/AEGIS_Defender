@@ -113,6 +113,7 @@ class CrawlResult:
     forms: list = field(default_factory=list)       # {page, action, method, inputs}
     params: dict = field(default_factory=lambda: defaultdict(set))   # url(no query) -> {param names}
     header_seeds: dict = field(default_factory=dict)
+    cookie_seeds: dict = field(default_factory=dict)         # url -> cookie names the endpoint reads (operator-supplied)
     post_endpoints: set = field(default_factory=set)         # operator-supplied POST endpoints with no known fields (XML/JSON bodies)
     form_defaults: dict = field(default_factory=dict)                # url(no query) -> [(field, harmless default)] of a GET form, so probes send the whole form, button included
     param_urls: dict = field(default_factory=dict)  # normalised url with query -> page that linked it
@@ -289,6 +290,8 @@ async def fetch_seed_pages(aud, client, res, seeds):
             if r is None or "html" not in r.headers.get("content-type", ""):
                 continue
             p = parse_html(r.text[:600_000])
+            res.pages.setdefault(url, {"status": r.status_code, "depth": 0, "ctype": r.headers.get("content-type", ""), "title": p.title, "size": len(r.content), "hash": ""})
+            res.texts.setdefault(url, r.text[:600_000])
             for f in p.forms:
                 f["page"], f["action_url"] = url, normalise(urljoin(url, f["action"] or url))
                 res.forms.append(f)
@@ -312,9 +315,13 @@ def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
             hdrs = [p for p in allp if str(p).lower().startswith("x-")]
             if hdrs:
                 res.header_seeds.setdefault(url, []).extend(hdrs)
+            res.cookie_seeds.setdefault(url, []).extend(sd.get("cookies") or [])
         except Exception:
             continue
         if method == "GET":
+            blanks = re.findall(r"<[^>]+>|\{[^}]+\}", str(sd["path"]))
+            if len(blanks) == 1:
+                res.path_templates.add(base.rstrip("/") + "/" + str(sd["path"]).lstrip("/").replace(blanks[0], "{}"))
             if params:
                 res.params[url].update(params)
                 res.form_defaults[url] = [(p, "1") for p in params]

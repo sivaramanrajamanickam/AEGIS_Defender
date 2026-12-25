@@ -89,6 +89,12 @@ WEB_PATTERNS = [
     (r"Drupal (\d+(?:\.\d+){0,2})", "drupal", "drupal", "Drupal"),
     (r"Joomla! (\d+\.\d+(?:\.\d+)?)", "joomla", "joomla\\!", "Joomla"),
     (r"Tomcat/(\d+\.\d+\.\d+)", "apache", "tomcat", "Apache Tomcat"),
+    (r"(?i)x-jenkins: (\d+(?:\.\d+)+)", "jenkins", "jenkins", "Jenkins"),
+    (r"(?i)x-owa-version: (15\.\d+\.\d+\.\d+)", "microsoft", "exchange_server", "Microsoft Exchange Server"),
+    (r"(?i)confluence version: (\d+(?:\.\d+)+)", "atlassian", "confluence_server", "Atlassian Confluence"),
+    (r"(?i)teamcity version: (\d+(?:\.\d+)+)", "jetbrains", "teamcity", "JetBrains TeamCity"),
+    (r"(?i)grafana version: (\d+(?:\.\d+)+)", "grafana", "grafana", "Grafana"),
+    (r"(?i)GeoServer (\d+(?:\.\d+)+)", "osgeo", "geoserver", "GeoServer"),
     (r"LiteSpeed/(\d+\.\d+\.\d+)", "litespeedtech", "litespeed_web_server", "LiteSpeed"),
 ]
 

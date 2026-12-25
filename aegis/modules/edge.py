@@ -1,0 +1,168 @@
+"""Mistakes between a proxy or cache and the application behind it (advanced profile).
+ 1. blocked pages that open when the address is written differently, or when the visitor claims to come from the server itself
+ 2. a private page that a shared cache keeps and hands to a stranger (web cache deception)
+ 3. a request header that ends up in the cached page of everybody else (web cache poisoning; only on disposable targets, because it changes a shared cache)
+ 4. the Host header used to build links, for example in password-reset mails"""
+from __future__ import annotations
+
+import re
+import secrets
+from urllib.parse import urlparse
+
+from ..scope import ScopeError
+from . import access, auth, crawler
+from ..models import Finding
+from ..models import Verification as V
+
+GUESS = ("/admin", "/internal", "/internal/admin", "/private", "/management", "/console")
+
+
+class Edge:
+    def __init__(self, aud):
+        self.aud, self.out, self.n, self.rules = aud, [], 0, set()
+
+    async def req(self, client, url, method="GET", **kw):
+        self.n += 1
+        try:
+            return await self.aud.get(url, method=method, client=client, max_redirects=0, **kw)
+        except ScopeError:
+            return None
+
+    def add(self, rule, title, sev, url, ev, impact, fix, cwe, ver=V.CONFIRMED.value):
+        if rule not in self.rules:
+            self.rules.add(rule)
+            self.out.append(Finding(title=title, category="access-control", severity=sev, asset=self.aud.host, source="aegis-edge", url=url, rule_id=rule, confidence="high", verification=ver, cwe=cwe,
+                                    evidence=ev, impact=impact, remediation=fix))
+
+    def anon(self):
+        return auth._new_client(verify=not (self.aud.auth_cfg and self.aud.auth_cfg.allow_invalid_tls))
+
+    async def blocked(self):
+        a, base = self.aud, self.aud.base
+        known = [u for u, i in (a.crawl_res.pages if a.crawl_res else {}).items() if i.get("status") in (401, 403)] + sorted(a.crawl_res.api_urls if a.crawl_res else [])
+        async with self.anon() as cl:
+            rnd = await self.req(cl, f"{base}/aeg{secrets.token_hex(5)}")
+            home = await self.req(cl, base + "/")
+            same = lambda r: any(o is not None and auth._similar(o.text, r.text) for o in (rnd, home))      # noqa: E731
+            for u in list(dict.fromkeys([k.split("?")[0] for k in known] + [base + g for g in GUESS]))[:20]:
+                p = urlparse(u).path
+                r = await self.req(cl, u)
+                if r is None or r.status_code not in (401, 403) or len(p) < 2:
+                    continue
+                for h in ("X-Forwarded-For", "X-Real-IP", "Client-IP", "True-Client-IP"):
+                    r2 = await self.req(cl, u, headers={h: "127.0.0.1"})
+                    if access._body_ok(r2) and not same(r2):
+                        self.add(f"access:ip-spoof:{p}", f"{p}: the 'only from this server' rule can be cheated with a header", "high", u,
+                                 f"Without the header the page is refused (HTTP {r.status_code}). With '{h}: 127.0.0.1' it opened (HTTP 200).", "Outsiders can open pages meant for internal use only.",
+                                 "Decide on the real connection address. Accept forwarding headers only from your own proxy, and let the proxy overwrite them.", ["CWE-290", "CWE-348"])
+                        break
+                last = p.strip("/").split("/")[-1]
+                for v in (p.upper(), "/" + p, p + "/", p + "/.", p + "%2f", "/." + p, p + "%2f..%2f" + last, p + ";", "/x/.." + p, "/%2e" + p):
+                    if v == p:
+                        continue
+                    r2 = await self.req(cl, base + v)
+                    if access._body_ok(r2) and not same(r2):
+                        self.add(f"access:path-bypass:{p}", f"{p}: the block can be avoided by writing the address differently", "high", base + v,
+                                 f"{p} is refused (HTTP {r.status_code}) but {v} opened (HTTP 200) without login.", "The access rule protects one spelling of the address, not the page itself.",
+                                 "Check permissions inside the application, and let the proxy clean up (decode, normalise) the path before it applies rules.", ["CWE-22", "CWE-178", "CWE-863"])
+                        break
+
+    async def deception(self):
+        for label, (s, res) in self.aud._auth.items():
+            pages = [u for u, i in res.pages.items() if i.get("status") == 200] + sorted(res.api_urls)
+            done = 0
+            for u in dict.fromkeys(x.split("?")[0].rstrip("/") for x in pages):
+                if done >= 4 or urlparse(u).path in ("", "/") or crawler.UNSAFE_URL.search(u) or crawler.STATIC_EXT.search(u):
+                    continue
+                r = await self.req(s.client, u)
+                if not access._body_ok(r):
+                    continue
+                async with self.anon() as cl:
+                    if access._body_ok(await self.req(cl, u)):
+                        continue                                      # public page
+                    done += 1
+                    t = "aeg" + secrets.token_hex(3)
+                    path = urlparse(u).path
+                    for v in (f"{path}/{t}.css", f"{path}.css", f"{path};{t}.css", f"{path}%0a{t}.css", f"{path}$/{t}.css", *[f"/{d}/..%{e}{path.lstrip(chr(47))}" for d in ("static", "assets") for e in ("2f", "252f")]):
+                        if access._body_ok(await self.req(cl, self.aud.base + v)):
+                            continue                                  # opens without login anyway: nothing private there
+                        mine = await self.req(s.client, self.aud.base + v)
+                        if not access._body_ok(mine) or not auth._similar(mine.text, r.text):
+                            continue
+                        theirs = await self.req(cl, self.aud.base + v)
+                        if access._body_ok(theirs) and theirs.text == mine.text:
+                            self.add(f"cache:deception:{path}", f"{path}: a shared cache keeps the private page and gives it to strangers", "high", self.aud.base + v,
+                                     f"{v} was refused without login. After '{label}' opened it once, the same address returned {label}'s private page to a visitor without login. The content is not stored.",
+                                     "Someone who gets a signed-in user to click a prepared link can read that user's private page afterwards.",
+                                     "Send 'Cache-Control: no-store' on private pages, cache by content type instead of by file ending, and answer unknown endings with 404.", ["CWE-525", "CWE-524"])
+                            break
+
+    async def host(self, writes: bool):
+        a, mk = self.aud, f"aeg{secrets.token_hex(4)}.example"
+        res = a.crawl_res
+        posts = [f for f in (res.forms if res else []) if f["method"] == "post" and re.search(r"(?i)reset|forgot|recover", f["action_url"])][:2]
+        async with self.anon() as cl:
+            for u, data in [(a.base + "/", None)] + ([(f["action_url"], {x["name"]: "aegis@bench.test" for x in f["inputs"] if x["name"]}) for f in posts] if writes else []):
+                kw = {"method": "POST", "data": data} if data is not None else {}
+                for h in ("Host", "X-Forwarded-Host"):
+                    r = await self.req(cl, u + ("" if data is not None else f"?aegcb={secrets.token_hex(4)}"), headers={h: mk}, **kw)
+                    if r is not None and r.status_code < 500 and re.search(r"(?i)https?://" + re.escape(mk), r.text[:400_000] + " " + r.headers.get("location", "")):
+                        reset = data is not None
+                        self.add(f"host:reflected:{urlparse(u).path}", f"{'Password-reset link' if reset else 'Links on the page'} built from the visitor's {h} header", "high" if reset else "medium", u,
+                                 f"AEGIS sent '{h}: {mk}' and the answer contained a link to that name.", "An attacker can make the site send people links that lead to the attacker's server.",
+                                 "Take the site's own address from configuration, never from the request.", ["CWE-644", "CWE-640"], V.CONFIRMED.value if reset else V.LIKELY.value)
+                        break
+            if not writes or not res:
+                return
+            for u in list(dict.fromkeys([a.base + "/"] + [p for p, i in res.pages.items() if i.get("status") == 200]))[:5]:
+                for h in ("X-Forwarded-Host", "X-Host", "X-Forwarded-Server"):
+                    url = u.split("?")[0] + f"?aegcb={secrets.token_hex(5)}"         # a private cache entry of our own, so real visitors never see it
+                    r = await self.req(cl, url, headers={h: mk})
+                    if r is None or mk not in r.text:
+                        continue
+                    r2 = await self.req(cl, url)
+                    if r2 is not None and mk in r2.text:
+                        self.add(f"cache:poisoning:{urlparse(u).path}", f"One visitor's {h} header changes the page that everybody gets (web cache poisoning)", "high", u,
+                                 f"A request with '{h}: {mk}' was cached: the next request, without that header, still contained the name.", "An attacker can plant links or scripts in a page served to all visitors.",
+                                 "Do not build pages from forwarding headers, or make them part of the cache key.", ["CWE-349", "CWE-444"])
+                        break
+
+
+    async def versions(self):
+        """The API description names one version; do older or internal copies of the same address still answer?"""
+        base = self.aud.base
+        async with self.anon() as cl:
+            r = await self.req(cl, base + "/openapi.json")
+            try:
+                paths = [p for p in (r.json().get("paths") or {})] if r is not None and r.status_code == 200 else []
+            except (ValueError, AttributeError):
+                return
+            for p in [x for x in paths if "{" not in x and re.match(r"/(api/)?v\d+/", x)][:3]:
+                pre, ver, rest = re.match(r"(/(?:api/)?)(v\d+)(/.*)", p).groups()
+                junk = await self.req(cl, f"{base}{pre}aeg{secrets.token_hex(3)}{rest}")
+                if access._body_ok(junk):
+                    continue                                          # every address answers here
+                n = int(ver[1:])
+                live = []
+                for v in [f"v{i}" for i in (*range(max(0, n - 3), n), n + 1)] + ["beta", "internal", "staging", "test", "dev", "legacy"]:
+                    if any(x.startswith(f"{pre}{v}/") for x in paths):
+                        continue
+                    if access._body_ok(await self.req(cl, f"{base}{pre}{v}{rest}")):
+                        live.append(v)
+                if live:
+                    self.add(f"api:undeclared:{pre}{rest.strip('/')}", f"Old or internal API versions still answer: {', '.join(live)}", "medium", f"{base}{pre}{live[0]}{rest}",
+                             f"The API description lists only {p}. The same address also answers under: {', '.join(live)}; a made-up version name does not.", "Forgotten versions usually miss the newest security fixes.",
+                             "Switch off versions that are no longer supported, and keep internal ones off the public network.", ["CWE-1059"], V.LIKELY.value)
+
+
+async def run(aud) -> tuple[list[Finding], str]:
+    aud.g.require_profile("advanced")
+    cfg = aud.auth_cfg
+    writes = bool(cfg and cfg.write_approved and (cfg.manifest or {}).get("disposable") is True)
+    e, notes = Edge(aud), []
+    for name, co in (("blocked pages", e.blocked), ("API versions", e.versions), ("cache deception", e.deception), ("host header", lambda: e.host(writes))):
+        try:
+            await co()
+        except Exception as x:  # noqa: BLE001 - shown to the reader
+            notes.append(f"{name}: FAILED ({type(x).__name__}: {str(x)[:80]}), not assessed")
+    return e.out, "; ".join(notes + [f"{e.n} requests"] + ([] if writes else ["cache poisoning and reset forms NOT tested (needs a disposable target)"]))
