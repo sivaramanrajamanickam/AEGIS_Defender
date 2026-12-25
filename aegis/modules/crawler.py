@@ -53,9 +53,13 @@ class _Parser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.links, self.scripts, self.forms, self.comments, self.media = [], [], [], [], []
         self.title, self._in_title, self._form = "", False, None
+        self._field = None                                       # the <select> or <textarea> being read, so its first choice or its text becomes the value a browser would send
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
+        jump = re.search(r"""location(?:\.href)?\s*=\s*["']([^"']+)["']|(?:window\.open|location\.assign)\(\s*["']([^"']+)["']""", a.get("onclick", "")) if a.get("onclick") else None
+        if jump or a.get("data-href"):                              # rows and cards that open a page by script instead of a link
+            self.links.append((jump.group(1) or jump.group(2)) if jump else a["data-href"])
         if tag in ("a", "area") and a.get("href"):
             self.links.append(a["href"])
         elif tag in ("iframe", "frame") and a.get("src"):
@@ -75,17 +79,27 @@ class _Parser(HTMLParser):
             self.forms.append(self._form)
         elif tag in ("input", "select", "textarea", "button") and self._form is not None and a.get("name"):
             self._form["inputs"].append({"name": a["name"], "type": (a.get("type") or tag).lower(), "value": a.get("value", ""),
-                                         "autocomplete": a.get("autocomplete", "").lower()})
+                                         "autocomplete": a.get("autocomplete", "").lower(), **({"min": a["min"]} if a.get("min") else {})})
+            if tag in ("select", "textarea"):
+                self._field = self._form["inputs"][-1]
+        elif tag == "option" and self._field is not None and self._field["type"] == "select" and a.get("value") and (not self._field["value"] or "selected" in a):
+            self._field["value"] = a["value"]
+        if tag == "option" and self._field is not None and self._field["type"] == "select" and a.get("value"):
+            self._field.setdefault("options", []).append(a["value"])
 
     def handle_endtag(self, tag):
         if tag == "title":
             self._in_title = False
         elif tag == "form":
-            self._form = None
+            self._form = self._field = None
+        elif tag in ("select", "textarea"):
+            self._field = None
 
     def handle_data(self, data):
         if self._in_title and len(self.title) < 200:
             self.title += data.strip()
+        if self._field is not None and self._field["type"] == "textarea" and data.strip() and len(self._field["value"]) < 5000:
+            self._field["value"] += data
 
     def handle_comment(self, data):
         self.comments.append(data)
@@ -117,6 +131,9 @@ class CrawlResult:
     header_seeds: dict = field(default_factory=dict)
     cookie_seeds: dict = field(default_factory=dict)         # url -> cookie names the endpoint reads (operator-supplied)
     post_endpoints: set = field(default_factory=set)         # operator-supplied POST endpoints with no known fields (XML/JSON bodies)
+    choices: dict = field(default_factory=dict)              # url(no query) -> {param: [words the program compares it with]} (from the source code)
+    logout_params: dict = field(default_factory=dict)        # log-out address -> its parameters: tested last, with a session of its own
+    delete_calls: list = field(default_factory=list)         # (url, method, names) of delete addresses known from the source code: only ever used on AEGIS' own test records
     form_defaults: dict = field(default_factory=dict)                # url(no query) -> [(field, harmless default)] of a GET form, so probes send the whole form, button included
     param_urls: dict = field(default_factory=dict)  # normalised url with query -> page that linked it
     scripts: set = field(default_factory=set)
@@ -144,6 +161,11 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
     t0 = time.monotonic()
     seen: set[str] = set()
     variants: Counter = Counter()
+    shapes: Counter = Counter()
+
+    def shape(u: str) -> str:
+        return re.sub(r"\d+", "#", urlparse(u).path)
+
     queue: list[tuple[str, int]] = []
     slowdowns = misses = 0          # server-protection brake: 429/503 answers and consecutive failures
 
@@ -201,7 +223,10 @@ async def crawl(aud, client, seeds: list[str], label="anonymous", max_pages=150,
         if time.monotonic() - t0 > max_seconds:
             res.limit_hit = f"time limit ({max_seconds}s)"
             break
+        k = min(range(i, len(queue)), key=lambda n: (min(shapes[shape(queue[n][0])], 3), queue[n][1]))      # kinds of pages not seen yet go first: forty share links must not use up the page limit
+        queue[i], queue[k] = queue[k], queue[i]
         url, depth = queue[i]
+        shapes[shape(url)] += 1
         i += 1
         try:
             r = await aud.get(url, client=client)
@@ -289,8 +314,8 @@ async def fetch_seed_pages(aud, client, res, seeds):
     """A seeded GET endpoint is also a start page: fetch it once and read its forms/links like any crawled page (forms are how stored-input and POST tests find their fields)."""
     n = 0
     for sd in seeds or []:
-        if str(sd.get("method", "GET")).upper() != "GET":
-            continue
+        if str(sd.get("method", "GET")).upper() != "GET" or sd.get("danger") or "source" in sd and UNSAFE_URL.search(str(sd.get("path", ""))):
+            continue                                                 # an address read from the source code may be the log-out page: never opened just to look
         url = aud.base.rstrip("/") + re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(sd.get("path", "")))
         try:
             r = await aud.get(url, client=client)
@@ -301,8 +326,11 @@ async def fetch_seed_pages(aud, client, res, seeds):
             p = parse_html(r.text[:600_000])
             res.pages.setdefault(url, {"status": r.status_code, "depth": 0, "ctype": r.headers.get("content-type", ""), "title": p.title, "size": len(r.content), "hash": ""})
             res.texts.setdefault(url, r.text[:600_000])
+            have = {(f["action_url"], tuple(x["name"] for x in f["inputs"])) for f in res.forms if f.get("id") != "seed"}
             for f in p.forms:
                 f["page"], f["action_url"] = url, normalise(urljoin(url, f["action"] or url))
+                if (f["action_url"], tuple(x["name"] for x in f["inputs"])) in have:
+                    continue
                 res.forms.append(f)
                 n += 1
         except Exception:
@@ -319,7 +347,21 @@ def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
             method = str(sd.get("method", "GET")).upper()
             path = re.sub(r"<[^>]+>|\{[^}]+\}", "1", str(sd["path"]))
             url = base.rstrip("/") + (path if path.startswith("/") else "/" + path)
+            if sd.get("danger"):
+                res.skipped["addresses that reset or wipe the application"] += 1
+                continue
             allp = [p for p in (sd.get("params") or []) if p]
+            dflt, choice = sd.get("defaults") or {}, sd.get("choices") or {}
+            if "source" in sd and (UNSAFE_URL.search(path) or method == "DELETE"):       # read from the source code, not named by the operator: never probed, a delete address is kept for AEGIS' own records
+                if method != "GET" and re.search(r"(?i)delete|remove", path) or method == "DELETE":
+                    res.delete_calls.append((base.rstrip("/") + str(sd["path"]), method, allp))
+                res.skipped["state-changing-looking addresses"] += 1
+                if not re.search(r"(?i)delete|remove|destroy|logout|reset|install|wipe|purge", path) and method == "POST":
+                    pass                                                     # shop steps (cart, order, pay) are used by the multi-step test
+                else:
+                    if method == "GET" and re.search(r"(?i)log-?out|sign-?out", path) and allp:
+                        res.logout_params[url] = allp
+                    continue
             params = [p for p in allp if not str(p).lower().startswith("x-")]
             hdrs = [p for p in allp if str(p).lower().startswith("x-")]
             if hdrs:
@@ -333,13 +375,19 @@ def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
                 res.path_templates.add(base.rstrip("/") + "/" + str(sd["path"]).lstrip("/").replace(blanks[0], "{}"))
             if params:
                 res.params[url].update(params)
-                res.form_defaults[url] = [(p, "1") for p in params]
+                res.form_defaults[url] = [(p, dflt.get(p) or (choice.get(p) or ["1"])[0]) for p in params]
+                if choice:
+                    res.choices[url] = {k: v for k, v in choice.items() if k in params}
             res.api_urls.add(url)
         elif method == "POST":
-            if params:
-                res.forms.append({"method": "post", "action": url, "action_url": url, "page": base.rstrip("/") + "/", "id": "seed",
-                                  "inputs": [{"name": p, "type": "text", "value": "", "autocomplete": ""} for p in params]})
-            else:
+            known = {x["name"] for f in res.forms if f["method"] == "post" and f["action_url"].split("?")[0] == url for x in f["inputs"]}
+            if params or sd.get("files"):
+                kind = lambda p: "password" if re.search(r"(?i)passw", p) else "text"                       # noqa: E731
+                if not (known and set(params) <= known):
+                    res.forms.append({"method": "post", "action": url, "action_url": url, "page": base.rstrip("/") + "/", "id": "seed",
+                                      "inputs": [{"name": p, "type": kind(p), "value": dflt.get(p, ""), "autocomplete": "", **({"options": choice[p]} if choice.get(p) else {})} for p in params]
+                                      + [{"name": p, "type": "file", "value": "", "autocomplete": ""} for p in sd.get("files") or []]})
+            if sd.get("raw") or not (params or sd.get("files")):
                 res.post_endpoints.add(url)
         else:
             continue

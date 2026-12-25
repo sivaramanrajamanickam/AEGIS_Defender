@@ -142,6 +142,26 @@ def attack_paths(findings: list[Finding]) -> list[dict]:
     add("Email spoofing / phishing from the client's domain",
         "Missing SPF/DMARC allows spoofed mail that appears to come from the client.",
         [has("dns:spf-missing", "dns:dmarc-missing", "dns:spf-permissive")], "medium")
+    # chains made of tests that prove something themselves
+    guess = has("auth:accepts-leaked-password", "credentials:dump")
+    add("Stolen passwords open accounts",
+        "Leaked or common passwords are in use here (accepted at sign-up, or a list lies open) and nothing slows down repeated attempts, so an attacker can try them all.",
+        [guess, has("ratelimit:login", "ratelimit:none-burst")], "high")
+    add("A believable phishing link on the real domain",
+        "A link that starts with the real address can forward people anywhere (open redirect), and e-mail in the organisation's name is not checked: together they make a very convincing trap.",
+        [has("probe:redirect"), has("dns:spf-missing", "dns:dmarc-missing", "dns:dmarc-none", "dns:spf-permissive")], "high")
+    add("From reading a file to signing in as anybody",
+        "Files on the server can be read, and logins are protected by a secret that is guessable or stored in such a file. Whoever knows it can write a login token for any user.",
+        [has("probe:traversal", "exposed:/.env", "probe:xxe"), has("jwt:weak-secret", "session:default-key", "jwt:none-accepted", "access:jwt")], "critical")
+    add("Any user can walk through everybody's records",
+        "Records open for other accounts and their numbers can be counted up, so one ordinary account is enough to copy or destroy all of them.",
+        [has("access:bola", "access:write-bola", "access:delete-bola", "auth:cross"), has("ratelimit:none-burst", "ratelimit:login", "auth:accepts-leaked-password", "access:mass-assignment")], "critical")
+    add("From the website into the internal network",
+        "The server fetches addresses that a visitor chooses, and it also shows internal services or settings: a visitor can use it as a door to systems that are not on the internet.",
+        [has("ssrf:"), has("api:sensitive", "exposed:/actuator", "nmap:exposed-", "access:api-anon")], "critical")
+    add("One saved text takes over an administrator",
+        "A text saved by an ordinary user runs as a script for whoever opens the page, and the session cookie or a missing form protection lets that script act as that person.",
+        [has("probe:stored"), has("cookie:", "access:csrf", "hdr:content-security-policy")], "critical")
     return paths
 
 

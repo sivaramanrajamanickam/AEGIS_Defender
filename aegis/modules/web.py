@@ -147,6 +147,7 @@ class WebAuditor:
         self.auth_cfg = auth_cfg                  # in-memory only: never stored, never printed
         self.details: dict[str, str] = {}
         self.crawl_res = None
+        self._relogins: dict = {}                 # label -> how often its session had to be renewed
         self._auth: dict = {}                     # label -> (Session, CrawlResult)
         self.host = urlparse(base_url).hostname or ""
         self.findings: list[Finding] = []
@@ -171,13 +172,14 @@ class WebAuditor:
     async def get(self, url: str, method="GET", max_redirects=5, **kw) -> httpx.Response | None:
         """Scope-checked request that validates every redirect hop."""
         client = kw.pop("client", None) or self.client
+        r = None
         for _ in range(max_redirects + 1):
             self.g.check_url(url)
             await self.g.throttle()
             try:
                 r = await client.request(method, url, follow_redirects=False, **kw)
             except httpx.HTTPError:
-                return None
+                return r              # nothing answered: None. A redirect that leads to a dead address: the redirect itself, the site is alive
             if r.is_redirect and r.headers.get("location"):
                 nxt = urljoin(url, r.headers["location"])
                 try:
@@ -251,6 +253,7 @@ class WebAuditor:
                 steps.append(("authenticated", "authenticated", "active_safe", self.check_auth))
             else:
                 self.checks.append(CheckRecord("authenticated", "authenticated", "skipped", "no test account supplied: only what a visitor can reach was assessed"))
+            steps.append(("multi-step", "access-control", "advanced", self.check_flows))       # before the probes: they also test the pages found here
             steps.append(("param-probes", "injection", "advanced", self.check_probes))
             steps.append(("stateful", "injection", "advanced", self.check_stateful))
             steps.append(("library-flaws", "cve-detection", "advanced", self.check_knownflaws))
@@ -259,12 +262,16 @@ class WebAuditor:
                 steps.append(("runtime-xss", "injection", "advanced", self.check_domxss))
             try:
                 for cid, cat, prof, fn in steps:
+                    if self._auth and cid in ("multi-step", "param-probes", "stateful", "library-flaws", "proxy-cache", "runtime-xss"):
+                        await self.keep_signed_in()
                     await self._run_check(cid, cat, prof, fn)
                 await self._finish_auth()
             finally:
                 for sess, _ in self._auth.values():
                     if sess.client:
                         await sess.client.aclose()
+            if self._relogins:
+                self.checks.append(CheckRecord("session-renewed", "authenticated", "executed", "sessions that ended during testing and were renewed: " + ", ".join(f"{k} {v}x" for k, v in self._relogins.items())))
             self._scrub()
             seen_ids, uniq = set(), []
             for f in self.findings:                     # same rule + asset + URL seen by several sessions = one finding
@@ -297,6 +304,14 @@ class WebAuditor:
         if not o["enabled"]:
             self.details["crawl"] = "disabled by the operator: only the home page, its scripts and the known-path lists were assessed"
             return
+        if o.get("repo"):                                          # the owner handed over the source code: every address in it is tested, also those nothing links to
+            from .. import sourcemap
+            try:
+                rs = sourcemap.routes(o["repo"])
+                o["seeds"] = list(o.get("seeds") or []) + rs
+                self.assets.append({"type": "source_routes", "value": sourcemap.describe(rs), "routes": [f"{r['method']} {r['path']}" for r in rs]})
+            except (ValueError, OSError) as e:
+                self.assets.append({"type": "source_routes", "value": f"source code NOT used: {e}"})
         res = await crawler.crawl(self, self.client, [self.base + "/"], "anonymous", o["max_pages"], o["max_depth"], o["max_seconds"])
         self.crawl_res = res
         if self.crawl_opts.get("seeds"):
@@ -305,7 +320,8 @@ class WebAuditor:
         js_note = await self._js_pass(res, "anonymous", None)
         self.findings += crawler.analyse(self, res)
         self.findings += await crawler.scan_scripts(self, self.client, res)
-        self.details["crawl"] = res.summary() + js_note
+        src = next((a["value"] for a in self.assets if a["type"] == "source_routes"), "")
+        self.details["crawl"] = res.summary() + (f" | {src}" if src else "") + js_note
         self._crawl_assets(res, "anonymous")
 
     async def _js_pass(self, res, label, session) -> str:
@@ -407,6 +423,12 @@ class WebAuditor:
         self.findings += fs
         self.details["proxy-cache"] = note
 
+    async def check_flows(self):
+        from . import flows
+        fs, note = await flows.run(self)
+        self.findings += fs
+        self.details["multi-step"] = note
+
     async def check_stateful(self):
         from . import stateful
         fs, note = await stateful.run(self)
@@ -453,6 +475,7 @@ class WebAuditor:
             except Exception:  # noqa: BLE001 - parameter guessing is a bonus; failure is reported below
                 pass
         for label, cl, res in sources:
+            await self.keep_signed_in()
             fs = await probes.run(self, cl, res, label)
             self.findings += fs
             n += len(probes.targets(res))
@@ -481,6 +504,33 @@ class WebAuditor:
             self.findings += fs3
             pf += nf3
         self.details["param-probes"] = (f"{mined} endpoints read from the site's own scripts; " if mined else "") + (f"{guessed} parameter names guessed on crawled pages (answered differently with them); " if guessed else "") + (f"{n} parameters tested (GET only, one harmless value each)" if n else "no parameters found to test") + (f"; {pf} POST forms tested (write tests approved)" if pf else "; POST forms NOT tested (needs approved write tests)")
+
+    async def keep_signed_in(self):
+        """Tests can end a session (a site may drop it after an error, or a page may log the user out). A test that then runs as a visitor would look like a clean result:
+        sign in again, and say so."""
+        from . import auth
+        for label, (s, res) in self._auth.items():
+            acct = s.account
+            if not (acct.username and acct.password) or not s.landing:
+                continue
+            r = await self.get(s.landing, client=s.client)
+            if r is not None and r.status_code < 400 and not auth._is_login_like(r.text[:300_000]):
+                continue
+            if self._relogins.get(label, 0) >= 6:                      # an account that keeps losing its session is reported, not hammered
+                self.details["authenticated-again"] = f"'{label}' lost its session too often: later tests may have run signed out"
+                continue
+            self._relogins[label] = self._relogins.get(label, 0) + 1
+            n = await auth.login(self, self.auth_cfg, acct, self.crawl_res.forms if self.crawl_res else [])
+            if n.ok and n.client:
+                s.client.cookies.clear()
+                for c in n.client.cookies.jar:
+                    s.client.cookies.jar.set_cookie(c)
+                if n.client.headers.get("authorization"):
+                    s.client.headers["authorization"] = n.client.headers["authorization"]
+                if n.token:
+                    s.token = n.token
+            if n.client:
+                await n.client.aclose()
 
     async def fresh_headers(self) -> tuple[dict, str]:
         """A NEW login for the first working account, as request headers for an external scanner (ZAP).

@@ -91,7 +91,7 @@ def cmd_scan(a):
     sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None,
                                max_parallel=a.parallel, enrich=not a.offline,
                                progress=lambda t, m: print(f"[{t}] {m}", flush=True),
-                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl}, auth_cfg=auth_cfg, zap_active=a.zap_active))
+                               crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl, **({"repo": a.repo} if a.repo and a.profile != "passive" else {})}, auth_cfg=auth_cfg, zap_active=a.zap_active))
     out = a.out or f"aegis_{sid}.html"
     open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
     open(out.replace(".html", ".json"), "w").write(report.json_report(store, sid))
@@ -99,6 +99,115 @@ def cmd_scan(a):
     fs = [f for f in store.findings(sid) if f["verification"] != "false_positive"]
     print(f"\nScan {sid} done: {len(fs)} findings. Report: {out} (+ .json .csv)")
     return 0
+
+
+def cmd_pentest(a):
+    """All phases of a penetration test, in order, on a throw-away copy."""
+    from . import pentest
+    from .modules.auth import AuthConfig
+    try:
+        host = pentest.local_target(a.url)
+    except pentest.Refused as e:
+        print(f"REFUSED: {e}", file=sys.stderr); return 2
+    if not a.throwaway:
+        print("REFUSED: --throwaway is required. It confirms that this is a disposable test copy: the test saves, changes and deletes test records.", file=sys.stderr); return 2
+    try:
+        accts = _accounts(a.account or [])
+    except ValueError as e:
+        print(f"REFUSED: {e}", file=sys.stderr); return 2
+    cfg = AuthConfig(accts, a.login_url or "", a.login_mode, manifest={"disposable": True}, write_approved=True)
+    store = Store()
+    scope = Scope(include_hosts=[host], max_rps=a.max_rps, allow_private_ips=True)
+    auth = Authorisation(authorised_by=a.authorised_by, statement=a.statement, expires_at=time.time() + 86400, profile="advanced", advanced_approved=True)
+    permission = f"Authorised by {a.authorised_by}: {a.statement}"
+    print("Plan:\n" + "\n".join(f"  {t}: {w}" for _, t, w, _ in pentest.PHASES) + "\n", flush=True)
+    try:
+        tid = register_target(store, a.url, scope, auth, "pentest")
+    except ScopeError as e:
+        print(f"REFUSED: {e}", file=sys.stderr); return 2
+    sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else [], enrich=not a.offline, progress=lambda t, m: print(f"[{t}] {m}", flush=True),
+                               crawl={"enabled": True, "max_pages": 80, "js": a.js_crawl}, auth_cfg=cfg))
+    data = json.loads(report.json_report(store, sid))
+    raw = next((json.loads(t.raw_output or "{}") for t in store.tool_execs(sid) if t.tool == "aegis-web"), {})
+    rows = pentest.stages(raw.get("checks", []), data["findings"], data.get("attack_paths") or [], permission)
+    print(pentest.text(rows))
+    out = a.out or f"aegis_pentest_{sid}.html"
+    open(out, "w", encoding="utf-8").write(report.html_report(store, sid))
+    open(out.replace(".html", ".json"), "w", encoding="utf-8").write(json.dumps({"stages": rows, **data}, indent=1))
+    print(f"\nReport: {out} (+ .json with the stages)")
+    return 0
+
+
+def _accounts(specs):
+    """--account LABEL:USERNAME, the password from AEGIS_PASS_<LABEL> or a hidden prompt."""
+    import getpass
+    import os
+    from .modules.auth import Account
+    out = []
+    for spec in specs:
+        label, _, user = spec.partition(":")
+        key = re.sub(r"\W", "_", label.upper())
+        pw, ck = os.environ.get(f"AEGIS_PASS_{key}", ""), os.environ.get(f"AEGIS_COOKIE_{key}", "")
+        if not (pw or ck):
+            if not sys.stdin.isatty():
+                raise ValueError(f"set env AEGIS_PASS_{key} (or AEGIS_COOKIE_{key}) for account '{label}'. Passwords are never taken from the command line.")
+            pw = getpass.getpass(f"Password for test account '{label}' ({user}): ")
+        out.append(Account(label, user, pw, ck))
+    return out
+
+
+def cmd_password_check(a):
+    """Are these passwords stolen or easy to guess? They are never printed, stored or sent."""
+    import getpass
+    from . import passwords
+    if a.file:
+        try:
+            items = passwords.read_list(open(a.file, encoding="utf-8-sig").read())
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"ERROR: {e.__class__.__name__}: the file could not be read", file=sys.stderr); return 2
+    else:
+        items = [("this password", getpass.getpass("Password to check (nothing is shown or saved): ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n"))]
+    items = [i for i in items if i[1]]
+    if not items:
+        print("Nothing to check.", file=sys.stderr); return 2
+    got, note = passwords.check(items, None if a.offline else passwords.LeakCheck(), tuple(a.name or ()))
+    for v in got:
+        print(v.line())
+    for g in passwords.reused(items):
+        print("SAME PASSWORD used for: " + ", ".join(g) + ". One leak opens all of them.")
+    if note:
+        print(note)
+    print(f"\n{sum(v.bad for v in got)} of {len(got)} should be changed. Passwords were not printed, stored or sent"
+          + ("." if a.offline else "; the leak service only saw the first 5 characters of each fingerprint."))
+    return 1 if any(v.bad for v in got) else 0
+
+
+def cmd_phishing_check(a):
+    """Is this message or link a trick? Which look-alike names of my domain exist? No link is opened."""
+    from . import phishing
+    own, out, bad = tuple(a.own or ()), [], False
+    for f in a.email or []:
+        try:
+            r = phishing.analyse_email(open(f, "rb").read(), own)
+        except OSError as e:
+            print(f"ERROR: {e}", file=sys.stderr); return 2
+        print(r.text() + "\n")
+        out.append(r.to_dict()); bad |= r.verdict != "no signs found"
+    for u in a.url or []:
+        r = phishing.analyse_url(u, own)
+        print(r.text() + "\n")
+        out.append(r.to_dict()); bad |= r.verdict != "no signs found"
+    if a.domain:
+        hits, note = phishing.lookalikes(a.domain)
+        for h in hits:
+            print(f"[{h['risk'].upper()}] {h['shown_as']} ({h['trick']})" + (" can receive e-mail" if h["mail"] else "") + (", same server as yours: probably your own" if h["probably_yours"] else ""))
+        print(note + "\nA name that exists is not a crime. Look at the high ones first, buy the closest free ones, and report real fakes to the registrar and to Cyber999.")
+        out.append({"domain": a.domain, "lookalikes": hits, "note": note})
+    if not out:
+        print("Give --email FILE.eml, --url ADDRESS or --domain NAME.", file=sys.stderr); return 2
+    if a.out:
+        open(a.out, "w", encoding="utf-8").write(json.dumps(out, indent=1, ensure_ascii=False))
+    return 1 if bad else 0
 
 
 def cmd_report(a):
@@ -241,6 +350,18 @@ def main(argv=None):
     k = sp.add_parser("kev-check", help="Check a list of products and versions against every flaw on CISA's 'known exploited' list (offline)")
     k.add_argument("--inventory", required=True, help="CSV file with the header vendor,product,version (optional: name)"); k.add_argument("--owner", default="inventory", help="Name shown in the results")
     k.add_argument("--out", help="Also write the results as JSON here"); k.set_defaults(f=cmd_kev_check)
+    pw = sp.add_parser("password-check", help="Check passwords against known leaks (only 5 characters of a fingerprint leave this computer) and for guessable habits")
+    pw.add_argument("--file", help="Text file with one password per line, name,password lines, or a browser's CSV export. Without it: a hidden prompt"); pw.add_argument("--name", action="append", help="User, school or company name that must not be part of a password")
+    pw.add_argument("--offline", action="store_true", help="Do not ask the leak service, only the built-in list and habits"); pw.set_defaults(f=cmd_password_check)
+    ph = sp.add_parser("phishing-check", help="Judge a suspicious e-mail (.eml) or link without opening it, or find look-alike names of your domain")
+    ph.add_argument("--email", action="append", help="Saved message (.eml)"); ph.add_argument("--url", action="append", help="Suspicious link, in quotes"); ph.add_argument("--domain", help="Your domain: which look-alike names exist?")
+    ph.add_argument("--own", action="append", help="Your own domain, so imitations of it are recognised in --email and --url"); ph.add_argument("--out", help="Also write the results as JSON here"); ph.set_defaults(f=cmd_phishing_check)
+    pt = sp.add_parser("pentest", help="Staged penetration test of a THROW-AWAY copy on this computer or a private test network, phase by phase")
+    pt.add_argument("url"); pt.add_argument("--authorised-by", required=True); pt.add_argument("--statement", required=True); pt.add_argument("--throwaway", action="store_true", help="Confirm that this is a disposable copy")
+    pt.add_argument("--account", action="append", metavar="LABEL:USERNAME", help="Test account; two ordinary ones allow user-against-user tests. Password from env AEGIS_PASS_<LABEL> or a prompt")
+    pt.add_argument("--login-url"); pt.add_argument("--login-mode", choices=["form", "json", "browser"], default="form"); pt.add_argument("--repo", help="Source code of the application: finds addresses that nothing links to")
+    pt.add_argument("--js-crawl", action="store_true"); pt.add_argument("--tools", help="Extra scanners, comma separated"); pt.add_argument("--offline", action="store_true"); pt.add_argument("--max-rps", type=float, default=15); pt.add_argument("--out")
+    pt.set_defaults(f=cmd_pentest)
     lb = sp.add_parser("lab", help="Run the sample vulnerable school app (SAMPLE data, local only) for practice and for checking AEGIS")
     lb.add_argument("--mode", choices=["vulnerable", "secure"], default="vulnerable"); lb.add_argument("--port", type=int, default=8099); lb.set_defaults(f=cmd_lab)
     st = sp.add_parser("selftest", help="Run AEGIS against the sample lab (vulnerable and fixed) and print what it found and missed"); st.add_argument("--no-browser", action="store_true"); st.set_defaults(f=cmd_selftest)
