@@ -165,3 +165,19 @@ def test_a_switch_is_never_tested():
     res.params["http://t/set"].update({"enable_filter", "name"})
     assert set(probes.targets(res)) == {("http://t/list?q=1", "q"), ("http://t/set", "name")}
     assert crawler.UNSAFE_URL.search("http://t/security?phpids=on") and not crawler.UNSAFE_URL.search("http://t/list?q=1")
+
+
+def test_a_plain_word_as_password_does_not_spoil_the_report():
+    from aegis.modules.auth import scrub, shows_secret
+    own = "accepts 3 of 3 commonly leaked passwords; auth:accepts-leaked-password:/register"
+    assert scrub(own, ["password"]) == own and not shows_secret(own, "password")
+    for shown in ("login=a&password=password&x=1", '{"password": "password"}', '{\\"pw\\": \\"password\\"}'):
+        assert shows_secret(shown, "password") and not shows_secret(scrub(shown, ["password"]), "password")
+    assert scrub("the word S3cr3t-pass anywhere", ["S3cr3t-pass"]) == "the word [REDACTED] anywhere"
+
+
+def test_firebase_key_is_public_by_design_but_other_keys_are_not():
+    from aegis.modules import apiexpo
+    key = "AIza" + "x" * 35
+    assert apiexpo.public_by_design(key, '{"apiKey": "%s", "authDomain": "demo.firebaseapp.com"}' % key)
+    assert not apiexpo.public_by_design(key, 'maps("%s")' % key) and not apiexpo.public_by_design("sk_live_" + "1" * 24, "authDomain")

@@ -12,7 +12,7 @@ import uuid
 
 import httpx
 
-from aegis.modules.auth import Account, AuthConfig
+from aegis.modules.auth import Account, AuthConfig, shows_secret
 from aegis.modules.web import WebAuditor
 from aegis.scope import Authorisation, Scope, ScopeGuard
 
@@ -334,7 +334,7 @@ def main(kind, base):
         if a["type"] == "access_matrix":
             print("\nACCESS MATRIX:", json.dumps(a["matrix"]))
     blob = json.dumps([f.__dict__ for f in wa.findings], default=str)
-    leaked = [a.bearer for a in cfg.accounts if a.bearer and a.bearer in blob] + [a.password for a in cfg.accounts if a.password and a.password in blob]
+    leaked = [s for a in cfg.accounts for s in (a.bearer, a.password) if s and shows_secret(blob, s)]
     print("\nSECRET LEAK CHECK:", "LEAK FOUND" if leaked else "no credential or token appears in the findings")
     return 1 if leaked else 0
 

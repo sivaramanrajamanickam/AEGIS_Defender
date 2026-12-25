@@ -101,7 +101,7 @@ async def sensitive_responses(aud, client, res) -> list[Finding]:
         if not ("json" in r.headers.get("content-type", "") or body.lstrip().startswith(("{", "["))):
             continue
         facts = []
-        if apiexpo.SENSITIVE_KEY.search(body):
+        if apiexpo.SENSITIVE_KEY.search(apiexpo.without_public_keys(body)):
             facts.append("a secret-looking field (password/key/token/hash)")
         if len(set(apiexpo.EMAIL.findall(body))) >= 1:
             facts.append("e-mail address(es)")

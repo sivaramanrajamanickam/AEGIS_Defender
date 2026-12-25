@@ -20,6 +20,19 @@ CANDIDATES = [
     "/_cat/indices", "/_cluster/health", "/solr/admin/cores?action=STATUS", "/jolokia/version", "/metrics", "/debug/vars", "/console/",
 ]
 SENSITIVE_KEY = re.compile(r"(?i)\"[\w\-]*?(password|passwd|pwd|hash|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|ssn|iban|card[_-]?number|cvv)[\w\-]*\"\s*:\s*\"[^\"]{4,}\"")
+FIREBASE = re.compile(r"authDomain|firebaseapp\.com|storageBucket")
+
+
+def public_by_design(value: str, text: str) -> bool:
+    """A Firebase web app hands its API key to every visitor: the key names the project and opens nothing by itself. What it does open is tested by
+    the Firebase checks. The same key without the Firebase settings around it is still reported."""
+    return value.startswith("AIza") and bool(FIREBASE.search(text))
+
+
+def without_public_keys(text: str) -> str:
+    return re.sub(r"""["']?apiKey["']?\s*:\s*["']AIza[\w-]+["'],?""", "", text) if FIREBASE.search(text) else text
+
+
 EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 STACKTRACE = re.compile(r"Traceback \(most recent call last\)|at [\w.$]+\([\w]+\.java:\d+\)|SQLSTATE\[|Fatal error:|Stack trace:|System\.[\w.]+Exception|ORA-\d{5}|You have an error in your SQL syntax", re.I)
 INFO_ONLY = ("/.well-known/openid-configuration", "/wp-json/", "/api/health")
@@ -96,7 +109,7 @@ async def check(a) -> None:
             return
         if not is_json:
             return
-        sens = SENSITIVE_KEY.search(body)
+        sens = SENSITIVE_KEY.search(without_public_keys(body))
         emails = len(set(EMAIL.findall(body)))
         if sens or emails >= 3:
             what = f"sensitive field '{sens.group(1)}'" if sens else f"{emails} distinct e-mail addresses"

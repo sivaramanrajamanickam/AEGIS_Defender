@@ -434,6 +434,7 @@ def apply_seeds(res: CrawlResult, base: str, seeds: list[dict]) -> int:
 def analyse(aud, res: CrawlResult, authenticated: bool = False) -> list[Finding]:
     """Passive checks over everything the crawl fetched. No extra requests."""
     from . import malware
+    from .apiexpo import public_by_design
     from .web import SECRET_PATTERNS, redact
     out: list[Finding] = []
     seen: set[str] = set()
@@ -481,6 +482,8 @@ def analyse(aud, res: CrawlResult, authenticated: bool = False) -> list[Finding]
                 continue          # too noisy on rendered pages; scripts are checked separately
             for m in list(rx.finditer(text))[:1]:
                 val = m.group(0)
+                if public_by_design(val, text):
+                    continue
                 add(f"secret:{name}:{hashlib.sha1(val.encode(), usedforsecurity=False).hexdigest()[:8]}", title=f"{tag}Possible secret in page: {name}",
                     category="secrets-exposure", severity=sev, url=url, evidence=redact(val), confidence="medium", verification=LIKELY, cwe=["CWE-798"],
                     impact="Anything sent to the browser is visible to the user.", remediation="Revoke/rotate the secret and keep it server-side.")
@@ -516,6 +519,7 @@ def analyse(aud, res: CrawlResult, authenticated: bool = False) -> list[Finding]
 
 async def scan_scripts(aud, client, res: CrawlResult, cap=40) -> list[Finding]:
     """Fetch same-scope scripts found anywhere in the crawl (beyond the home page ones) and look for secrets."""
+    from .apiexpo import public_by_design
     from .web import SECRET_PATTERNS, redact
     out, n, seen = [], 0, set()
     for u in sorted(res.scripts):
@@ -535,6 +539,8 @@ async def scan_scripts(aud, client, res: CrawlResult, cap=40) -> list[Finding]:
             for m in list(rx.finditer(body))[:1]:
                 val = m.group(1) if name.startswith("Hard-coded") else m.group(0)
                 if name.startswith("Hard-coded") and re.search(r"(?i)^(password|your|example|xxxx|changeme|\*+|<)", val):
+                    continue
+                if public_by_design(val, body):
                     continue
                 rid = f"secret:{name}:{hashlib.sha1(val.encode(), usedforsecurity=False).hexdigest()[:8]}"
                 if rid in seen:

@@ -79,11 +79,26 @@ class AuthConfig:
         return {"accounts": [a.label for a in self.accounts], "mode": self.login_mode}
 
 
+# Test accounts often have a password that is an ordinary word. Blacking that word out everywhere would spoil AEGIS's own sentences ("New users
+# may choose [REDACTED]s") without hiding anything, so such a word is only hidden where it stands as a value (password=password, "pw": "admin").
+PLAIN_WORDS = {"password", "admin", "administrator", "secret", "test", "user", "guest", "login", "root", "token", "demo", "default"}
+
+
+def _secret_rx(secret: str) -> re.Pattern:
+    word = re.escape(secret)
+    return re.compile(rf"""([=:]\s*\\?["']?){word}(?![\w-])""" if secret in PLAIN_WORDS else f"(){word}")
+
+
 def scrub(text: str, secrets: list[str]) -> str:
     for s in secrets:
         if s:
-            text = text.replace(s, "[REDACTED]")
+            text = _secret_rx(s).sub(r"\1[REDACTED]", text)
     return text
+
+
+def shows_secret(text: str, secret: str) -> bool:
+    """Would scrub() still find something to hide? Used as a last check on finished reports."""
+    return bool(secret) and bool(_secret_rx(secret).search(text))
 
 
 @dataclass

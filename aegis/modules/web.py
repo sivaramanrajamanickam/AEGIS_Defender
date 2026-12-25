@@ -26,6 +26,7 @@ import httpx
 
 from ..models import Finding, Verification as V
 from ..scope import ScopeGuard, ScopeError
+from .apiexpo import public_by_design
 
 UA = "AEGIS-Assessment/0.1 (authorised security assessment)"
 CONF, LIKELY, MANUAL, INFO = V.CONFIRMED.value, V.LIKELY.value, V.NEEDS_MANUAL.value, V.INFORMATIONAL.value
@@ -935,8 +936,8 @@ class WebAuditor:
                     val = m.group(1) if name.startswith("Hard-coded") else m.group(0)
                     if name.startswith("Hard-coded") and re.search(r"(?i)^(password|your|example|xxxx|changeme|\*+|<)", val):
                         continue
-                    if name == "JSON Web Token" and u == self.base + "/":
-                        pass
+                    if public_by_design(val, body):
+                        continue
                     self.add(title=f"Possible secret in client-side code: {name}", category="secrets-exposure", severity=sev, url=u,
                              evidence=redact(val), confidence="medium", verification=LIKELY, cwe=["CWE-798"],
                              rule_id=f"secret:{name}:{hashlib.sha1(val.encode(), usedforsecurity=False).hexdigest()[:8]}",

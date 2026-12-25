@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse
 
 from ..scope import ScopeError
-from . import auth, crawler
+from . import apiexpo, auth, crawler
 from .probes import EXTERNAL, PASSWD, SQL_ERR, _Listener
 from .stateful import CONF, LIKELY, SKIP_FIELD, TEXTY, Stateful, _name_of, privileged
 
@@ -776,7 +776,7 @@ class Deep(Stateful):
         kind, raw = r.headers.get("content-type", "").lower(), r.content[:16]
         if raw.startswith((b"PK\x03\x04", b"\x1f\x8b", b"SQLite format 3")) and not re.search(r"(?i)officedocument|epub", kind):
             return "an archive or database file"
-        t = r.text[:400_000]
+        t = apiexpo.without_public_keys(r.text[:400_000])
         if "html" in kind:                                             # manuals show examples of settings and errors: what stands in a code box is not this site's own data
             t = re.sub(r"(?is)<(pre|code|textarea|script|style)\b.*?</\1>", " ", t)
         if DUMP.search(t):
