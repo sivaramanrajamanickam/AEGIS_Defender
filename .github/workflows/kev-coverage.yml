@@ -9,7 +9,7 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: git pull -q --rebase origin main || true
       - run: git clone -q --depth 1 https://github.com/projectdiscovery/nuclei-templates /tmp/nt
       - uses: actions/setup-python@v5
