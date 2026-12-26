@@ -1,20 +1,20 @@
 {
  "target": "nodegoat",
  "provenance": {
-  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
-  "run_id": "51777733992",
+  "target": "nodegoat",
+  "aegis_commit": "410d077bb3e37fe301e8c373af14895a0f05277c",
+  "uncommitted_changes": false,
+  "run_id": "51881490518",
   "run_attempt": "1",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518",
   "target_version": "nodegoat source c5cb68a",
-  "checklist_version": "1f64f0ba75f1"
- },
- "found": {
-  "session cookie without HttpOnly/Secure": true,
-  "security headers missing": true,
-  "other users' allocations readable (IDOR /allocations/<id>)": true,
-  "SSRF through /research?url=": true,
-  "reflected input / XSS": true,
-  "no CSRF protection": false,
-  "signed-in area was assessed": true
+  "checklist_version": "1f64f0ba75f1",
+  "checklist_items": 7,
+  "started": "2026-12-26T02:06:09+00:00",
+  "note": "",
+  "runtime_seconds": 259,
+  "cpu_seconds": 8,
+  "peak_memory_mb": 90
  },
  "states": {
   "session cookie without HttpOnly/Secure": "found",
@@ -24,5 +24,14 @@
   "reflected input / XSS": "found",
   "no CSRF protection": "manual_required",
   "signed-in area was assessed": "found"
+ },
+ "found": {
+  "session cookie without HttpOnly/Secure": true,
+  "security headers missing": true,
+  "other users' allocations readable (IDOR /allocations/<id>)": true,
+  "SSRF through /research?url=": true,
+  "reflected input / XSS": true,
+  "no CSRF protection": false,
+  "signed-in area was assessed": true
  }
 }

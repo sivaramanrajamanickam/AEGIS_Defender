@@ -1,11 +1,20 @@
 {
  "target": "lab",
  "provenance": {
-  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
-  "run_id": "51777733992",
+  "target": "lab",
+  "aegis_commit": "410d077bb3e37fe301e8c373af14895a0f05277c",
+  "uncommitted_changes": false,
+  "run_id": "51881490518",
   "run_attempt": "1",
-  "target_version": "aegis de33be7",
-  "checklist_version": "2f1b84183901"
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518",
+  "target_version": "aegis 410d077",
+  "checklist_version": "2f1b84183901",
+  "checklist_items": 20,
+  "started": "2026-12-26T02:05:44+00:00",
+  "note": "the target is part of the AEGIS repository, so its version is the AEGIS commit",
+  "runtime_seconds": 154,
+  "cpu_seconds": 30,
+  "peak_memory_mb": 81
  },
  "found": {
   "access:bola-confirmed": true,
@@ -28,5 +37,58 @@
   "probe:cmdi": true,
   "ssrf:probe": true,
   "xss:runtime": true
+ },
+ "metrics": {
+  "overall": {
+   "tp": 20,
+   "fp": 0,
+   "fn": 0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1": 1.0
+  },
+  "fp_measured": true,
+  "by_category": {
+   "authorization": {
+    "tp": 6,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "authentication": {
+    "tp": 3,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "other": {
+    "tp": 5,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "injection": {
+    "tp": 5,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "configuration": {
+    "tp": 1,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   }
+  }
  }
 }

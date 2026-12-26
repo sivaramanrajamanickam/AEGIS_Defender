@@ -1,22 +1,31 @@
 {
  "target": "dvga",
  "provenance": {
-  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
-  "run_id": "51777733992",
+  "target": "dvga",
+  "aegis_commit": "410d077bb3e37fe301e8c373af14895a0f05277c",
+  "uncommitted_changes": false,
+  "run_id": "51881490518",
   "run_attempt": "1",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518",
   "target_version": "dolevf/dvga@040aa33c199d",
-  "checklist_version": "5a6b690feb70"
- },
- "found": {
-  "GraphQL introspection enabled": true,
-  "GraphiQL / GraphQL IDE exposed": true,
-  "security headers missing": true,
-  "cookie without HttpOnly/SameSite": true
+  "checklist_version": "5a6b690feb70",
+  "checklist_items": 4,
+  "started": "2026-12-26T02:07:52+00:00",
+  "note": "",
+  "runtime_seconds": 45,
+  "cpu_seconds": 3,
+  "peak_memory_mb": 67
  },
  "states": {
   "GraphQL introspection enabled": "found",
   "GraphiQL / GraphQL IDE exposed": "found",
   "security headers missing": "found",
   "cookie without HttpOnly/SameSite": "found"
+ },
+ "found": {
+  "GraphQL introspection enabled": true,
+  "GraphiQL / GraphQL IDE exposed": true,
+  "security headers missing": true,
+  "cookie without HttpOnly/SameSite": true
  }
 }

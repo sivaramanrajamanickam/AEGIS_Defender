@@ -1,20 +1,29 @@
 {
  "target": "webgoat",
  "provenance": {
-  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
-  "run_id": "51777733992",
+  "target": "webgoat",
+  "aegis_commit": "410d077bb3e37fe301e8c373af14895a0f05277c",
+  "uncommitted_changes": false,
+  "run_id": "51881490518",
   "run_attempt": "1",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518",
   "target_version": "webgoat/webgoat@95c23e70502d",
-  "checklist_version": "c8be452a8d63"
- },
- "found": {
-  "security headers missing": true,
-  "session cookie flags": true,
-  "signed-in area was assessed": true
+  "checklist_version": "c8be452a8d63",
+  "checklist_items": 3,
+  "started": "2026-12-26T02:06:12+00:00",
+  "note": "",
+  "runtime_seconds": 48,
+  "cpu_seconds": 4,
+  "peak_memory_mb": 70
  },
  "states": {
   "security headers missing": "found",
   "session cookie flags": "found",
   "signed-in area was assessed": "found"
+ },
+ "found": {
+  "security headers missing": true,
+  "session cookie flags": true,
+  "signed-in area was assessed": true
  }
 }

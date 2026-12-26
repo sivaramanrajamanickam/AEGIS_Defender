@@ -2,19 +2,19 @@
  "target": "juice",
  "provenance": {
   "target": "juice",
-  "aegis_commit": "49b515a09fd6b2b5c589cce1fe073216e888ed5a",
+  "aegis_commit": "4b6ce3e488985c616167ddccdc817012b22c63ff",
   "uncommitted_changes": false,
-  "run_id": "51817006061",
+  "run_id": "51876939774",
   "run_attempt": "1",
-  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51817006061",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51876939774",
   "target_version": "bkimminich/juice-shop@c8288fd89be5",
   "checklist_version": "b30799e28063",
   "checklist_items": 14,
-  "started": "2026-12-25T16:53:36+00:00",
+  "started": "2026-12-26T01:26:35+00:00",
   "note": "",
-  "runtime_seconds": 209,
-  "cpu_seconds": 16,
-  "peak_memory_mb": 108
+  "runtime_seconds": 214,
+  "cpu_seconds": 20,
+  "peak_memory_mb": 106
  },
  "states": {
   "ftp folder listing is browsable": "found",

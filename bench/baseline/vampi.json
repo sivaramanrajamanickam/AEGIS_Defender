@@ -1,19 +1,20 @@
 {
  "target": "vampi",
  "provenance": {
-  "aegis_commit": "de33be71f67b7efcbb96038f4c46a5c230a159be",
-  "run_id": "51777733992",
+  "target": "vampi",
+  "aegis_commit": "410d077bb3e37fe301e8c373af14895a0f05277c",
+  "uncommitted_changes": false,
+  "run_id": "51881490518",
   "run_attempt": "1",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518",
   "target_version": "erev0s/vampi@d3d562f8fc16",
-  "checklist_version": "dbf181c23ff8"
- },
- "found": {
-  "API documentation public (Swagger UI / openapi)": true,
-  "debug endpoint returns user data without login": true,
-  "user enumeration on login": true,
-  "token weaknesses": true,
-  "security headers missing": true,
-  "SQL injection on /users/v1/<name>": true
+  "checklist_version": "dbf181c23ff8",
+  "checklist_items": 6,
+  "started": "2026-12-26T02:07:16+00:00",
+  "note": "",
+  "runtime_seconds": 38,
+  "cpu_seconds": 7,
+  "peak_memory_mb": 68
  },
  "states": {
   "API documentation public (Swagger UI / openapi)": "found",
@@ -22,5 +23,13 @@
   "token weaknesses": "found",
   "security headers missing": "found",
   "SQL injection on /users/v1/<name>": "found"
+ },
+ "found": {
+  "API documentation public (Swagger UI / openapi)": true,
+  "debug endpoint returns user data without login": true,
+  "user enumeration on login": true,
+  "token weaknesses": true,
+  "security headers missing": true,
+  "SQL injection on /users/v1/<name>": true
  }
 }

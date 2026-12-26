@@ -1,8 +1,8 @@
 # CISA entries tested on real vulnerable software
 
-**82 of 96 programs recognised** (58 by a real test, 27 by the version they show; three by both), 1 named for a person to check because it hides its version, 12 missed, 1 did not start. A healthy web server stayed silent.
+**82 of 96 programs recognised** (58 by a real test, 29 by the version they show; five by both), 3 named for a person to check because they hide their version, 10 missed, 1 did not start. A healthy web server stayed silent.
 
-Commit `de33be7`, run [51777731407.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777731407), programs from vulhub `654512f`, public tests `53e4a92`, checklist `5e8423c9cc36`.
+Commit `d88a045`, run [51873875813.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51873875813), programs from vulhub `654512f`, public tests `d4b0e9a`, checklist `5e8423c9cc36`.
 
 These are the only entries of the list with a public container in vulhub. The other 1,771 entries were checked on the simulated server only (`docs/KEV_ONE_BY_ONE.md`); most are Windows, phones, routers, firewalls and paid software.
 
@@ -10,7 +10,6 @@ These are the only entries of the list with a public container in vulhub. The ot
 - AEGIS was given the start address that the program's own notes name, as an operator would.
 - Many programs run on their first-start page. Cacti and Craft CMS, for example, are not installed there, so their flaw cannot be reached.
 - The polkit flaw works only from inside a computer. The computer audit is made for that, not a network scan.
-- After this run one fault was fixed: a site whose start page answers with an error was not looked at. In the re-run ([51781366331](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51781366331), commit `a896d0c`) CVE-2024-56145 and CVE-2025-32432 (both Craft CMS) moved from missed to "needs a person"; the two GitLab, the Airflow and the Cacti entries were missed again, and ActiveMQ again did not start there. The headline above is not changed by it.
 
 | Entry | Flaw | Result | How | What to do |
 |---|---|---|---|---|
@@ -50,10 +49,10 @@ These are the only entries of the list with a public container in vulhub. The ot
 | CVE-2020-11651 | SaltStack Salt Authentication Bypass Vulnerability | missed | no ready-made test exists | update to 2019.2.4 or newer |
 | CVE-2020-11652 | SaltStack Salt Path Traversal Vulnerability | found | test | update to 2019.2.4 or newer |
 | CVE-2020-11978 | Apache Airflow Command Injection | missed |  | update to 1.10.11 or newer |
-| CVE-2020-14882 | Oracle WebLogic Server Remote Code Execution Vulnerability | found | test + version | update to a version newer than 14.1.1.0.0 |
+| CVE-2020-14882 | Oracle WebLogic Server Remote Code Execution Vulnerability | found | version | update to a version newer than 14.1.1.0.0 |
 | CVE-2020-16846 | SaltStack Salt Shell Injection Vulnerability | found | test | update to 2015.8.10 or newer |
 | CVE-2020-17519 | Apache Flink Improper Access Control Vulnerability | found | test | update to 1.11.3 or newer |
-| CVE-2020-1938 | Apache Tomcat Improper Privilege Management Vulnerability | found | version | update to a version newer than 1.12.0 |
+| CVE-2020-1938 | Apache Tomcat Improper Privilege Management Vulnerability | found | test | update to a version newer than 1.12.0 |
 | CVE-2020-7247 | OpenSMTPD Remote Code Execution Vulnerability | found | test | update to a version newer than 6.6 |
 | CVE-2020-7961 | Liferay Portal Deserialization of Untrusted Data Vulnerability | found | version | update to 7.2.1 or newer |
 | CVE-2021-21311 | Adminer Server-Side Request Forgery Vulnerability | found | version | update to 4.7.9 or newer |
@@ -71,7 +70,7 @@ These are the only entries of the list with a public container in vulhub. The ot
 | CVE-2022-22947 | VMware Spring Cloud Gateway Code Injection Vulnerability | found | test | update to 3.0.7 or newer |
 | CVE-2022-22963 | VMware Tanzu Spring Cloud Function Remote Code Execution Vulnerability | found | test | update to any version newer than 3.1.6 |
 | CVE-2022-22965 | Spring Framework JDK 9+ Remote Code Execution Vulnerability | found | test | update to 5.2.20 or newer |
-| CVE-2022-24706 | Apache CouchDB Insecure Default Initialization of Resource Vulnerability | found | test | update to 3.2.2 or newer |
+| CVE-2022-24706 | Apache CouchDB Insecure Default Initialization of Resource Vulnerability | found | test + version | update to 3.2.2 or newer |
 | CVE-2022-24816 | OSGeo GeoServer JAI-EXT Code Injection Vulnerability | missed | no ready-made test exists | update to 1.1.22 or newer |
 | CVE-2022-26134 | Atlassian Confluence Server and Data Center Remote Code Execution Vulnerability | found | version | update to 7.4.17 or newer |
 | CVE-2022-46169 | Cacti Command Injection Vulnerability | missed |  | update to 1.2.23 or newer |
@@ -84,20 +83,20 @@ These are the only entries of the list with a public container in vulhub. The ot
 | CVE-2023-28432 | MinIO Information Disclosure Vulnerability | found | test | update to 2023-03-20t20-16-18z or newer |
 | CVE-2023-29300 | Adobe ColdFusion Deserialization of Untrusted Data Vulnerability | found | test | update to a version newer than 2023 |
 | CVE-2023-32315 | Ignite Realtime Openfire Path Traversal Vulnerability | found | test | update to 4.6.8 or newer |
-| CVE-2023-33246 | Apache RocketMQ Command Execution Vulnerability | found | test | update to 4.9.6 or newer |
+| CVE-2023-33246 | Apache RocketMQ Command Execution Vulnerability | found | test + version | update to 4.9.6 or newer |
 | CVE-2023-42793 | JetBrains TeamCity Authentication Bypass Vulnerability | found | test | update to 2023.05.4 or newer |
 | CVE-2023-46604 | Apache ActiveMQ Deserialization of Untrusted Data Vulnerability | not tested | the program never answered |  |
 | CVE-2023-49103 | ownCloud graphapi Information Disclosure Vulnerability | found | test | update to a version newer than 0.3.0 |
-| CVE-2024-23897 | Jenkins Command Line Interface (CLI) Path Traversal Vulnerability | found | test | update to 2.426.3 or newer |
+| CVE-2024-23897 | Jenkins Command Line Interface (CLI) Path Traversal Vulnerability | found | test + version | update to 2.426.3 or newer |
 | CVE-2024-27198 | JetBrains TeamCity Authentication Bypass Vulnerability | found | test | update to 2023.11.4 or newer |
 | CVE-2024-27348 | Apache HugeGraph-Server Improper Access Control Vulnerability | found | version | update to 1.3.0 or newer |
 | CVE-2024-36401 | OSGeo GeoServer GeoTools Eval Injection Vulnerability | found | test | update to 2.22.6 or newer |
 | CVE-2024-38856 | Apache OFBiz Incorrect Authorization Vulnerability | found | test | update to 18.12.15 or newer |
 | CVE-2024-45195 | Apache OFBiz Forced Browsing Vulnerability | found | version | update to 18.12.16 or newer |
-| CVE-2024-56145 | Craft CMS Code Injection Vulnerability | missed |  | update to 3.9.14 or newer |
+| CVE-2024-56145 | Craft CMS Code Injection Vulnerability | needs person |  | update to 3.9.14 or newer |
 | CVE-2025-24813 | Apache Tomcat Path Equivalence Vulnerability | found | version | update to 9.0.99 or newer |
 | CVE-2025-29927 | Vercel Next.js Improper Authorization Vulnerability | found | test | update to 12.3.5 or newer |
-| CVE-2025-32432 | Craft CMS Code Injection Vulnerability | missed |  | update to 3.9.15 or newer |
+| CVE-2025-32432 | Craft CMS Code Injection Vulnerability | needs person |  | update to 3.9.15 or newer |
 | CVE-2025-32433 | Erlang Erlang/OTP SSH Server Missing Authentication for Critical Function Vulnerability | found | version | update to 25.3.2.20 or newer |
 | CVE-2025-3248 | Langflow Missing Authentication Vulnerability | found | test | update to 1.3.0 or newer |
 | CVE-2025-54068 | Laravel Livewire Code Injection Vulnerability | found | test | update to 3.6.4 or newer |

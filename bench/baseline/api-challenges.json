@@ -2,19 +2,19 @@
  "target": "api-challenges",
  "provenance": {
   "target": "api-challenges",
-  "aegis_commit": "82572fb68b419cb887c04b4a8f108b6f062edf97",
+  "aegis_commit": "4b6ce3e488985c616167ddccdc817012b22c63ff",
   "uncommitted_changes": false,
-  "run_id": "51822536450",
+  "run_id": "51876941981",
   "run_attempt": "1",
-  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51822536450",
+  "run_url": "https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51876941981",
   "target_version": "avc source 58c13a2",
   "checklist_version": "94704a474967",
   "checklist_items": 119,
-  "started": "2026-12-25T17:33:45+00:00",
+  "started": "2026-12-26T01:24:37+00:00",
   "note": "",
-  "runtime_seconds": 1765,
-  "cpu_seconds": 285,
-  "peak_memory_mb": 57
+  "runtime_seconds": 2225,
+  "cpu_seconds": 440,
+  "peak_memory_mb": 62
  },
  "counts": {
   "total": 116,

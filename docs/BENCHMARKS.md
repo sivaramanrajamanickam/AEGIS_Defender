@@ -10,28 +10,33 @@ Run one with: `gh workflow run benchmark-suite.yml`, then read the log (SCORE, M
 * KEV: `docs/KEV_COVERAGE.md` (what can be tested how), `docs/KEV_ONE_BY_ONE.md` (simulated server, every entry), `docs/KEV_REAL_SOFTWARE.md` (real programs).
 * **Needs a person** - AEGIS points at the spot but cannot prove it safely. Never counted as found. **Not tested** - with the reason in `bench/api_manifest.py`.
 
-## Scores (25 December 2026)
+## Scores (26 December 2026)
 Table made by `python tools/bench_table.py` from the stored results.
 
 | Target | Found | Needs a person | Missed | Not tested | Commit | Run | Target version | Checklist |
 |---|---|---|---|---|---|---|---|---|
-| AEGIS sample lab (weak copy) | **20 of 20** | 0 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | aegis de33be7 | `2f1b84183901` |
-| OWASP Juice Shop | **14 of 14** | 0 | 0 | 0 | `de33be7` | [51777736006.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777736006) | bkimminich/juice-shop@c8288fd89be5 | `b30799e28063` |
-| OWASP crAPI | **8 of 8** | 0 | 0 | 0 | `de33be7` | [51777736006.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777736006) | chromadb/chroma:latest@1e0b73a187a2 | `0fa431581870` |
-| DVWA | **9 of 9** | 0 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | vulnerables/web-dvwa@dae203fe1164 | `458cb3b54cd6` |
-| VAmPI | **6 of 6** | 0 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | erev0s/vampi@d3d562f8fc16 | `dbf181c23ff8` |
-| DVGA | **4 of 4** | 0 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | dolevf/dvga@040aa33c199d | `5a6b690feb70` |
-| WebGoat | **3 of 3** | 0 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | webgoat/webgoat@95c23e70502d | `c8be452a8d63` |
-| NodeGoat | **6 of 7** | 1 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | nodegoat source c5cb68a | `1f64f0ba75f1` |
-| WrongSecrets | **2 of 3** | 1 | 0 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | jeroenwillemsen/wrongsecrets:latest-no-vault@e924fc93bbe5 | `53e457bab273` |
-| FaultLine, catalogue list (old rules) | **53 of 60** | 0 | 7 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | faultline source 6560eee | `924a93331336` |
-| FaultLine, full address list | **58 of 60** | 1 | 1 | 0 | `de33be7` | [51777733992.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777733992) | faultline source 6560eee | `5e90f3be9784` |
-| Nua lab 1 | **8 of 20** | 1 | 11 | 0 | `de33be7` | [51777729710.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777729710) | nua source efeb67a | `340b8d2cb056` |
-| Nua lab 2 | **8 of 20** | 0 | 12 | 0 | `de33be7` | [51777729710.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777729710) | nua source efeb67a | `f4ea07c79180` |
-| Nua lab 3 | **9 of 20** | 0 | 11 | 0 | `de33be7` | [51777729710.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777729710) | nua source efeb67a | `dfba24e64e59` |
-| Nua lab 4 | **14 of 20** | 1 | 5 | 0 | `de33be7` | [51777729710.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777729710) | nua source efeb67a | `34a55d9b7c3a` |
-| Nua lab 5 | **2 of 20** | 0 | 18 | 0 | `de33be7` | [51777729710.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777729710) | nua source efeb67a | `ab12b49a8fcb` |
-| OWASP API Vulnerabilities Challenges | **50 of 116** | 10 | 4 | 52 | `de33be7` | [51777731853.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51777731853) | avc source 58c13a2 | `a97071c7f54d` |
+| AEGIS sample lab (weak copy) | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | aegis 410d077 | `2f1b84183901` |
+| OWASP Juice Shop | **14 of 14** | 0 | 0 | 0 | `4b6ce3e` | [51876939774.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51876939774) | bkimminich/juice-shop@c8288fd89be5 | `b30799e28063` |
+| OWASP crAPI | **8 of 8** | 0 | 0 | 0 | `4b6ce3e` | [51876939774.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51876939774) | crapi/crapi-chatbot:latest@36d274d54182 | `0fa431581870` |
+| DVWA | **9 of 9** | 0 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | vulnerables/web-dvwa@dae203fe1164 | `458cb3b54cd6` |
+| VAmPI | **6 of 6** | 0 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | erev0s/vampi@d3d562f8fc16 | `dbf181c23ff8` |
+| DVGA | **4 of 4** | 0 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | dolevf/dvga@040aa33c199d | `5a6b690feb70` |
+| WebGoat | **3 of 3** | 0 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | webgoat/webgoat@95c23e70502d | `c8be452a8d63` |
+| NodeGoat | **6 of 7** | 1 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | nodegoat source c5cb68a | `1f64f0ba75f1` |
+| WrongSecrets | **2 of 3** | 1 | 0 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | jeroenwillemsen/wrongsecrets:latest-no-vault@e924fc93bbe5 | `53e457bab273` |
+| FaultLine, catalogue list (old rules) | **53 of 60** | 0 | 7 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | faultline source 6560eee | `924a93331336` |
+| FaultLine, full address list | **58 of 60** | 1 | 1 | 0 | `410d077` | [51881490518.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881490518) | faultline source 6560eee | `5e90f3be9784` |
+| Nua lab 1 | **14 of 20** | 0 | 6 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `4143ab609dd0` |
+| Nua lab 2 | **17 of 20** | 0 | 3 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `aabd59004823` |
+| Nua lab 3 | **12 of 20** | 0 | 8 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `e05bf2604efd` |
+| Nua lab 4 | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `56f3196893f8` |
+| Nua lab 5 | **17 of 20** | 0 | 3 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `30fb3f67c3d7` |
+| Nua lab 1, with source code | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `4143ab609dd0` |
+| Nua lab 2, with source code | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `aabd59004823` |
+| Nua lab 3, with source code | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `e05bf2604efd` |
+| Nua lab 4, with source code | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `56f3196893f8` |
+| Nua lab 5, with source code | **20 of 20** | 0 | 0 | 0 | `410d077` | [51881497186.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51881497186) | nua source efeb67a | `30fb3f67c3d7` |
+| OWASP API Vulnerabilities Challenges | **112 of 116** | 4 | 0 | 0 | `4b6ce3e` | [51876941981.1](https://github.com/sivaramanrajamanickam/AEGIS_Defender/actions/runs/51876941981) | avc source 58c13a2 | `94704a474967` |
 
 The API list has 119 entries; three of them are secure APIs with nothing to find, so the table counts 116.
 "With source code" means that AEGIS was also given the program's files, as an owner can do. The two kinds of score are never mixed.
@@ -46,7 +51,7 @@ Runtime, memory, recall per category, signed-in accounts and skipped checks of e
 - No lab address, answer or password is written into the scanner. What a lab's README hands to its testers (accounts, sample tokens, start addresses) is handed to AEGIS too.
 - phpMyAdmin and phpLiteAdmin are judged by the version they show, not by an attack.
 - For the firewall challenge, the information line "no firewall noticed" counts as found.
-- One run per score. FaultLine 050 was missed in one run and found in the next ones.
+- One run per score. The targets on commit `410d077` except Nua ran twice with the same result. Before that, FaultLine 003, 010, 050 and 051 came and went: the labs run as two copies with separate memory, and AEGIS looked too few times. It now asks again until the saved text shows, and measures a doubtful delay a second time.
 
 ### Still missed
 - **Nua labs without source code, 20 of 100.** Nearly all are addresses that no page, script or error message mentions:
