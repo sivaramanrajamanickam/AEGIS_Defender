@@ -18,7 +18,7 @@ import re
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import crawler
+from . import careful, crawler
 
 try:                                    # optional dependency
     from playwright.async_api import async_playwright
@@ -131,7 +131,7 @@ async def render_crawl(aud, res: crawler.CrawlResult, cookies: dict | None = Non
                 if not p.hostname or not g.host_allowed(p.hostname):
                     res.external.add(p.hostname or "")
                     continue
-                if crawler.STATIC_EXT.search(u) or crawler.UNSAFE_URL.search(u) or u in seen:
+                if crawler.STATIC_EXT.search(u) or crawler.UNSAFE_URL.search(u) or careful.changes_data(urlparse(u).path) or u in seen:
                     continue
                 seen.add(u)
                 if u not in res.pages:

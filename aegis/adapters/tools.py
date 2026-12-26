@@ -373,7 +373,7 @@ class Katana(Adapter):
 
     def command(self, target, outfile, rps, profile):
         return ["katana", "-u", target, "-d", "3", "-jc", "-jsonl", "-silent", "-fs", "fqdn", "-rl", str(max(1, int(rps))), "-c", "5",
-                "-ct", "300", "-timeout", "10", "-cos", r"(?i)(log ?out|sign ?out|delete|remove|cancel|checkout|payment|/pay\b)",
+                "-ct", "300", "-timeout", "10", "-cos", r"(?i)(log ?out|sign ?out|delete|remove|cancel|checkout|payment|/pay\b|/(api|rest)/.*/?(add|edit|update|save|reset|change|create|insert|upload|import|clear|set|new|manage|send|mark|borrow|return|report)[^/]*$)",
                 "-ef", "png,jpg,jpeg,gif,svg,ico,woff,woff2,ttf,css,mp4,mp3,pdf"]
 
     def parse(self, raw, target, file_text):

@@ -123,7 +123,8 @@ def _new_client(extra_headers=None, verify: bool = True) -> httpx.AsyncClient:
     (Certificate problems are reported by the TLS checks; `allow_invalid_tls` lets a test copy with a self-signed certificate be tested.)"""
     h = {"User-Agent": UA}
     h.update(extra_headers or {})
-    return httpx.AsyncClient(headers=h, timeout=20, verify=verify)
+    from . import careful
+    return httpx.AsyncClient(headers=h, timeout=20, verify=verify, event_hooks=careful.hooks())
 
 
 def _cookie_dict(client: httpx.AsyncClient) -> dict:

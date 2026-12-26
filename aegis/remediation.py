@@ -271,7 +271,7 @@ KB += [
         "Anyone can read, change or delete the data, and these services are scanned for constantly: exposure usually leads to data theft or ransom within hours.", "Server admin", "30 min",
         ["Block the port at the firewall immediately.", "Bind the service to localhost / private network only.", "Enable authentication and TLS.", "Check logs for access from unknown addresses; assume the data was copied if it was open for long."],
         {"general": "sudo ufw deny 9200/tcp\n# elasticsearch.yml\nnetwork.host: 127.0.0.1\nxpack.security.enabled: true"}, ["curl -s https://YOURSITE:9200/ from outside returns nothing", "Re-run AEGIS"])),
-    (r"^api:sensitive:|^api:unauth:|^api:wp-users|^api:metrics", _g("An API endpoint returns data to anonymous visitors.",
+    (r"^api:sensitive:|^api:personal:|^api:unauth:|^api:wp-users|^api:metrics", _g("An API endpoint returns data to anonymous visitors.",
         "Exposed APIs are the most common source of data leaks: customer lists, e-mails, tokens or internal data can be downloaded by anyone, often by simply changing an ID.", "Developer", "1-3 days",
         ["Decide: is this endpoint meant to be public? If not, require authentication.", "Add authorisation checks per object (a logged-in user may only read their own records).", "Return only needed fields; never password hashes, tokens or full personal data.",
          "Add rate limiting so data cannot be harvested.", "WordPress: restrict /wp-json/wp/v2/users to logged-in users."],

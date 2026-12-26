@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ..models import Finding, Verification as V
+from . import careful
 
 SENSITIVE_FILE = re.compile(r"(?i)(\.(env|sql|bak|backup|old|orig|save|swp|zip|tar|tgz|gz|7z|rar|log|ini|conf|config|cfg|yml|yaml|pem|key|pfx|p12|kdbx|dump|db|sqlite3?|xlsx?|csv)$|/\.(git|svn|hg|env|aws|ssh|htpasswd)\b|(^|/)(wp-config|config|database|settings|web)\.(php|json|xml|ya?ml|bak|old|txt)\b|id_rsa)")
 ADMINISH = re.compile(r"(?i)/(admin|administrator|phpmyadmin|adminer|manager|console|debug|backup|backups|dump|old|test|staging|dev|private|internal|swagger|api-docs|actuator|\.well-known/security)(/|$|\?)")
@@ -56,7 +57,7 @@ async def verify(guard, base_url: str, urls: list[str], cap: int = 40) -> tuple[
         return [], f"{len(urls)} archived URLs; none looked like a backup, config file or admin page"
     host = urlparse(base_url).hostname
     out, live, checked = [], 0, 0
-    async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=15, verify=False, follow_redirects=False) as c:     # nosec B501 - cert validity is reported by the TLS checks
+    async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=15, verify=False, follow_redirects=False, event_hooks=careful.Gate().hooks()) as c:     # nosec B501 - cert validity is reported by the TLS checks
         async def get(u):
             guard.check_url(u, "history")
             await guard.throttle()

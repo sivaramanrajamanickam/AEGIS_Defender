@@ -233,3 +233,53 @@ def test_rocketmq_names_its_version():
     assert rocketmq_version("127.0.0.1", srv.getsockname()[1]) == "5.1.0"
     srv.close()
     assert rocketmq_version("127.0.0.1", 9) == ""
+
+
+def test_addresses_that_change_data_are_never_called():
+    """The site's script names removeStaff and resetMarks. On an ordinary site neither may get a request, however it is found."""
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from aegis.modules import careful
+    asked = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            if self.path.startswith("/api/school/getStudents"):
+                body, kind = _json.dumps([{"id": i, "name": f"Sample {i}", "class": "1A", "gender": "x"} for i in range(5)]), "application/json"
+            elif self.path == "/app.js":
+                body, kind = 'f("/api/school/getStudents");f("/api/school/removeStaff");f("/api/prefect/resetMarks");f("/api/admin/changeUserPassword");f("/api/library/newBook")', "text/javascript"
+            elif self.path == "/":
+                body, kind = '<html><script src="/app.js"></script></html>', "text/html"
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.end_headers()
+            self.wfile.write(body.encode())
+        do_POST = do_HEAD = do_OPTIONS = do_GET
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    w = asyncio.run(web.WebAuditor(guard(), f"http://127.0.0.1:{srv.server_address[1]}", "advanced", crawl={"enabled": True, "max_pages": 5}).run())
+    srv.shutdown()
+    assert not [p for p in asked if careful.changes_data(p.split("?")[0])]
+    note = next(c for c in w.checks if c.id == "data-changing-addresses")
+    assert "removeStaff" in note.detail and "resetMarks" in note.detail
+    f = next(f for f in w.findings if f.rule_id == "api:personal:/api/school/getStudents")
+    assert f.severity == "high" and "Sample" not in f.evidence
+    assert next(a for a in w.assets if a["type"] == "request_log")["rows"]
+
+
+def test_words_that_change_data():
+    from aegis.modules import apiexpo
+    from aegis.modules.careful import changes_data as c
+    assert all(c(p) for p in ("/api/school/removeStaff", "/api/v1/users/delete", "/rest/user/reset-password", "/api/book/newBook", "/api/upload"))
+    assert not any(c(p) for p in ("/api/school/getStaff", "/api/news", "/api/address", "/api/report", "/api/settings", "/edit-profile", "/api/management", "/api/returns"))
+    goods = '[{"id":1,"name":"Pen","picture":"a.png"},{"id":2,"name":"Book","picture":"b.png"},{"id":3,"name":"Bag","picture":"c.png"}]'
+    assert apiexpo.people(goods, "/api/products")[0] == 0 and apiexpo.people(goods, "/api/getStaff")[0] == 3

@@ -26,6 +26,7 @@ import httpx
 
 from ..models import Finding, Verification as V
 from ..scope import ScopeGuard, ScopeError
+from . import careful
 from .apiexpo import public_by_design
 
 UA = "AEGIS-Assessment/0.1 (authorised security assessment)"
@@ -160,6 +161,7 @@ class WebAuditor:
         self.home_text = ""
         self._soft404 = None
         self.js_texts: list[str] = []
+        self.gate = careful.Gate(bool(auth_cfg and auth_cfg.write_approved))
 
     # ----- plumbing ---------------------------------------------------------
     @staticmethod
@@ -215,7 +217,8 @@ class WebAuditor:
 
     # ----- entry ------------------------------------------------------------
     async def run(self):
-        async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=15, verify=False) as c:  # nosec B501 - auditing sites with broken certs is the point; cert validity is reported by check_tls
+        careful.GATE.set(self.gate)
+        async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=15, verify=False, event_hooks=self.gate.hooks()) as c:  # nosec B501 - auditing sites with broken certs is the point; cert validity is reported by check_tls
             self.client = c
             try:
                 self.home = await self.get(self.base + "/")
@@ -294,6 +297,11 @@ class WebAuditor:
                         await sess.client.aclose()
             if self._relogins:
                 self.checks.append(CheckRecord("session-renewed", "authenticated", "executed", "sessions that ended during testing and were renewed: " + ", ".join(f"{k} {v}x" for k, v in self._relogins.items())))
+            if self.gate.refused:
+                names = sorted(self.gate.refused)
+                self.checks.append(CheckRecord("data-changing-addresses", "api", "skipped", f"{len(names)} addresses that change data by their name were NOT called: {', '.join(names[:12])}{' ...' if len(names) > 12 else ''}. "
+                                               "Check in the source code that each one asks for a login."))
+            self.assets.append({"type": "request_log", "value": f"{sum(self.gate.log.values())} requests to {len(self.gate.log)} different addresses and answers", "rows": self.gate.rows()})
             self._scrub()
             seen_ids, uniq = set(), []
             for f in self.findings:                     # same rule + asset + URL seen by several sessions = one finding

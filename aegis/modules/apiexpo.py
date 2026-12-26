@@ -11,6 +11,7 @@ import re
 from urllib.parse import urljoin, urlparse
 
 from ..models import Finding, Verification as V
+from . import careful
 
 CANDIDATES = [
     "/api", "/api/", "/api/v1/", "/api/v2/", "/api/users", "/api/v1/users", "/api/user", "/api/admin", "/api/config", "/api/settings",
@@ -31,6 +32,28 @@ def public_by_design(value: str, text: str) -> bool:
 
 def without_public_keys(text: str) -> str:
     return re.sub(r"""["']?apiKey["']?\s*:\s*["']AIza[\w-]+["'],?""", "", text) if FIREBASE.search(text) else text
+
+
+PERSON_KEY = re.compile(r"(?i)^(gender|sex|jantina|dob|birth_?(date|day)|date_?of_?birth|ic|ic_?(no|number)|nric|passport|phone|mobile|telefon|no_?tel|e?_?mail|guardian|parents?|surname|(first|last|full)_?name|student_?(id|no)|diagnosis|blood_?type)$")
+NAME_KEY = re.compile(r"(?i)^(name|nama|(full|first|last|user)_?name|surname)$")
+PEOPLE = re.compile(r"(?i)(student|pupil|pelajar|murid|staff|teacher|guru|employee|user|member|prefect|librarian|patient|customer|parent|people|person|contact)")
+
+
+def people(body: str, path: str) -> tuple[int, list[str], bool]:
+    """(records, field names, sure) when a JSON answer is a list of people. A list of goods also has names and pictures, so either a field that only people have or the word in the address is needed."""
+    try:
+        d = json.loads(body)
+    except ValueError:
+        return 0, [], False
+    lists = [d] if isinstance(d, list) else [v for v in d.values() if isinstance(v, list)] if isinstance(d, dict) else []
+    for rows in lists:
+        rows = [r for r in rows if isinstance(r, dict)]
+        keys = sorted({k for r in rows[:50] for k in r if r[k] not in (None, "")})
+        if len(rows) >= 3 and any(NAME_KEY.match(k) for k in keys):
+            sure = any(PERSON_KEY.match(k) for k in keys)
+            if sure or PEOPLE.search(path):
+                return len(rows), keys, sure
+    return 0, [], False
 
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
@@ -59,9 +82,11 @@ async def check(a) -> None:
     for asset in a.assets:
         if asset.get("type") == "endpoint" and urlparse(asset["value"]).hostname == a.host:
             p = urlparse(asset["value"]).path
-            if p and p not in paths:
+            if careful.changes_data(p) and not a.gate.writes_allowed:
+                a.gate.refused.add(p)                                    # listed in the report as "not called"
+            elif p and p not in paths and not re.search(r"(?i)\.(js|css|map|png|jpe?g|svg|gif|woff2?|ico|html?)$|/_next/|/static/", p):
                 paths.append(p)
-    paths = paths[:60]
+    paths = paths[:150]
     reached = []
 
     async def probe(path):
@@ -69,7 +94,7 @@ async def check(a) -> None:
         r = await a.get(url)
         if r is None:
             return
-        body = r.text[:100_000]
+        body = r.text[:3_000_000]
         ct = r.headers.get("content-type", "")
         if r.status_code in (401, 403):
             a.assets.append({"type": "api_endpoint", "value": url, "protected": True, "status": r.status_code})
@@ -110,6 +135,15 @@ async def check(a) -> None:
         if not is_json:
             return
         sens = SENSITIVE_KEY.search(without_public_keys(body))
+        n, keys, sure = people(body, base_path)
+        if n and not sens:
+            shown = ", ".join(keys[:10])
+            a.add(title=f"Records of {n} people are open to everybody: {base_path}", category="api-exposure", severity="high" if sure else "medium", url=url,
+                  evidence=f"GET {path} -> 200 without credentials; a list of {n} records with the fields {shown} (values not stored)", confidence="high" if sure else "medium", verification=V.LIKELY.value, cwe=["CWE-306", "CWE-359"],
+                  rule_id=f"api:personal:{base_path}", impact="Anyone on the internet can copy the whole list. With children or patients this is especially serious, and data protection law may apply.",
+                  remediation="Check the login on the server before this address reads any data, and return only the fields the caller may see. If the list is meant to be public, remove what visitors do not need.")
+            reached.append(url)
+            return
         emails = len(set(EMAIL.findall(body)))
         if sens or emails >= 3:
             what = f"sensitive field '{sens.group(1)}'" if sens else f"{emails} distinct e-mail addresses"
