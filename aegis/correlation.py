@@ -29,6 +29,10 @@ EQUIV = [
 ]
 
 ROOT = [
+    (r"^code:", "Addresses in the site's program without a proper lock"),
+    (r"^log:", "Signs of a break-in in the log files"),
+    (r"^file:", "Dangerous or suspicious files"),
+    (r"^watch:", "Files changed since the last look"),
     (r"^hdr:", "Missing / weak browser security headers"),
     (r"^cookie:", "Insecure cookie attributes"),
     (r"^tls:|^testssl:", "TLS / HTTPS configuration"),
@@ -47,6 +51,8 @@ ROOT = [
 def canonical_key(f: Finding) -> str:
     if f.rule_id and re.match(r"^(hdr|cookie|tls|exposed|dns|cors|disc|lib|secret|dirlist|methods|html|js|graphql):", f.rule_id):
         return f"{f.rule_id}|{f.asset}|{f.url if f.rule_id.startswith(('exposed', 'lib', 'secret', 'dirlist')) else ''}"
+    if f.rule_id and re.match(r"^(code|log|file|watch):", f.rule_id):      # their titles quote file names and addresses, which must not be read as a kind of flaw
+        return f"{f.rule_id}|{f.asset}|{f.url}"
     t = f.title.lower()
     for rx, key in EQUIV:
         if re.search(rx, t):

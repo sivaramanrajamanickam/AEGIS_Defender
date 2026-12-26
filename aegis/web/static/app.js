@@ -106,7 +106,7 @@ async function fix() {
   const pct = live.length ? Math.round(done / live.length * 100) : 100;
   m.append(el("div", { class: "card" }, el("div", { class: "row" },
     el("div", {}, el("b", {}, `${done} of ${live.length} issues resolved`), el("div", { class: "bar", style: "margin-top:6px" }, el("i", { style: `width:${pct}%` })), el("div", { class: "mu", style: "margin-top:6px" }, d.coverage.summary)),
-    el("div", { style: "flex:0;white-space:nowrap" }, el("button", { class: "act", onclick: () => openReport(id, true) }, "Client report"), " ", el("button", { class: "ghost", onclick: () => openReport(id, false) }, "Technical report"), " ", el("button", { class: "ghost", onclick: () => download(`/api/scans/${id}/report.csv`, `aegis_${id}.csv`) }, "CSV")))));
+    el("div", { style: "flex:0 0 auto" }, el("button", { class: "act", onclick: () => openReport(id, true) }, "Client report"), " ", el("button", { class: "ghost", onclick: () => openReport(id, false) }, "Technical report"), " ", el("button", { class: "ghost", onclick: () => download(`/api/scans/${id}/report.csv`, `aegis_${id}.csv`) }, "CSV")))));
 
   const crawls = (d.assets || []).filter(a => a.type === "crawl_summary"), sess = (d.assets || []).filter(a => a.type === "auth_session"), pages = (d.assets || []).filter(a => a.type === "page");
   if (crawls.length || sess.length) m.append(el("div", { class: "card" }, el("h3", { style: "margin-top:0" }, "What AEGIS looked at"),
@@ -128,7 +128,7 @@ async function fix() {
   const chips = (key, vals, labels) => el("div", { class: "chips" }, ...vals.map(v => el("button", { class: "ghost" + (F[key] === v ? " on" : ""), onclick: () => { F[key] = v; draw(); chipsRefresh(); } }, labels[v] || v || "All")));
   const tiles = el("div", { class: "tiles" }, ...["critical", "high", "medium", "low", "info"].map(s => el("div", { class: `tile ${s}${F.sev === s ? " sel" : ""}`, onclick: () => { F.sev = F.sev === s ? "" : s; fix(); } }, el("b", {}, d.sev[s]), s)));
   m.append(tiles, el("div", { class: "card row" }, el("div", {}, el("label", {}, "Show"), chips("status", ["", "open", "in_progress", "fixed", "accepted_risk"], { "": "All", ...STATUS })),
-    el("div", { style: "flex:0;min-width:200px" }, el("label", {}, "Client's server / platform (for snippets)"), stackSel), el("div", { style: "flex:0;min-width:200px" }, el("label", {}, "Search"), el("input", { oninput: e => { F.q = e.target.value.toLowerCase(); draw(); } }))));
+    el("div", { style: "flex:0;min-width:200px" }, el("label", {}, "Client's server / platform (for snippets)"), stackSel), el("div", { style: "flex:0;min-width:200px" }, el("label", {}, "Search"), el("input", { style: "width:100%", oninput: e => { F.q = e.target.value.toLowerCase(); draw(); } }))));
   const chipsRefresh = () => fix();
   const box = el("div", {}); m.append(box);
 
