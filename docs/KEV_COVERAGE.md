@@ -1,11 +1,11 @@
-# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-25)
+# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-26)
 
 CISA lists **1867** known exploited vulnerabilities.
 
 | Way of finding it | Entries | Needs |
 |---|---|---|
-| Remote test, always run | 509 | only the address |
-| Remote test that changes something on the target | 91 | the advanced profile (own or disposable systems) |
+| Remote test, always run | 510 | only the address |
+| Remote test that changes something on the target | 90 | the advanced profile (own or disposable systems) |
 | Version comparison | 1719 | the version: shown by the site, read by the PC audit, or in an inventory file |
 | Date of the last update | 115 | the PC audit or an inventory file |
 | Product name only, a person must check | 33 | the product name |
