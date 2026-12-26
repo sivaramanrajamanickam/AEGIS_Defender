@@ -39,7 +39,7 @@ jobs:
         run: |
           echo "This repository is public: anybody could read the log and download the report. Copy AEGIS into a PRIVATE repository and start the signed-in scan there."
           exit 2
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - name: Free disk space (the scanners and their lists are large)
