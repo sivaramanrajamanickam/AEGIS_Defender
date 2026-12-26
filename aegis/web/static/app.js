@@ -5,14 +5,14 @@ const store = { get: (k, d) => { try { return localStorage.getItem(k) || d; } ca
 const el = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) k === "class" ? e.className = v : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : document.createTextNode(c)); return e; };
 async function api(p, o = {}) { const r = await fetch("/api" + p, { ...o, headers: { Authorization: "Bearer " + TOKEN, "Content-Type": "application/json" } }); if (r.status === 401) { login(); throw new Error("auth"); } if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); }
 const sevb = s => el("span", { class: "sev " + s }, s);
-const TABS = { scans: "Assessments", new: "New assessment", host: "Computer audit", fix: "Fix list", coverage: "What was tested", intel: "New threats", tools: "Tools" };
+const TABS = { scans: "Assessments", new: "New assessment", host: "Computer audit", own: "My website's files", fix: "Fix list", coverage: "What was tested", intel: "New threats", tools: "Tools" };
 let tab = "scans", current = null, F = { sev: "", status: "open", q: "" };
 const STACKS = [["nginx", "Nginx"], ["apache", "Apache"], ["iis", "IIS"], ["node", "Node.js"], ["php", "PHP"], ["wordpress", "WordPress"], ["cloudflare", "Cloudflare"], ["dns", "DNS"], ["general", "Other / commands"]];
 const STATUS = { open: "To do", in_progress: "In progress", fixed: "Fixed", accepted_risk: "Accepted risk" };
 
 function nav() { $("#nav").replaceChildren(...Object.entries(TABS).map(([k, v]) => el("button", { class: k === tab ? "on" : "", onclick: () => { tab = k; render(); } }, v))); }
 function login() { $("#main").replaceChildren(el("div", { class: "card" }, el("h3", {}, "Sign in"), el("p", { class: "mu" }, "Enter the AEGIS_TOKEN shown in the server console."), el("input", { id: "tk", type: "password", style: "width:340px" }), " ", el("button", { class: "act", onclick: () => { TOKEN = $("#tk").value; sessionStorage.setItem("aegis_token", TOKEN); render(); } }, "Sign in"))); }
-async function render() { nav(); if (!TOKEN) return login(); try { await ({ scans, new: newScan, host: hostAudit, fix, coverage, intel, tools }[tab])(); } catch (e) { if (e.message !== "auth") $("#main").replaceChildren(el("div", { class: "card bad" }, "Error: " + e.message)); } }
+async function render() { nav(); if (!TOKEN) return login(); try { await ({ scans, new: newScan, host: hostAudit, own: ownCheck, fix, coverage, intel, tools }[tab])(); } catch (e) { if (e.message !== "auth") $("#main").replaceChildren(el("div", { class: "card bad" }, "Error: " + e.message)); } }
 function copyBtn(text) { const b = el("button", { class: "ghost copy", onclick: async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(text); b.textContent = "Copied ✓"; } catch { b.textContent = "Select & copy manually"; } setTimeout(() => b.textContent = "Copy", 1800); } }, "Copy"); return b; }
 async function download(url, name) { const r = await fetch(url, { headers: { Authorization: "Bearer " + TOKEN } }); const b = URL.createObjectURL(await r.blob()); const a = el("a", { href: b, download: name }); document.body.append(a); a.click(); a.remove(); }
 async function openReport(id, client) { const r = await fetch(`/api/scans/${id}/report.html${client ? "?client=true" : ""}`, { headers: { Authorization: "Bearer " + TOKEN } }); const u = URL.createObjectURL(new Blob([await r.text()], { type: "text/html" })); window.open(u, "_blank"); }
@@ -36,6 +36,28 @@ async function hostAudit() {
       el("button", { class: "act", onclick: () => go(null) }, "Audit this computer now")),
     el("div", { class: "card" }, el("h3", { style: "margin-top:0" }, "A client's computer"), el("p", { class: "mu" }, "Ask the client to run collect_windows.bat (Windows) or collect_linux.py (Linux) from the AEGIS 'collectors' folder, then send you the .json file. Load it here:"),
       el("input", { type: "file", id: "hfile", accept: ".json" }), " ", el("button", { class: "ghost", onclick: async () => { const fl = $("#hfile").files[0]; if (!fl) return alert("Choose the .json file first"); try { await go(JSON.parse(await fl.text())); } catch (e) { alert("Could not read file: " + e.message); } } }, "Analyse imported report")));
+}
+// ---------- My website's files: code, logs, suspicious files, changes ------------------------------
+async function ownCheck() {
+  const OWN = {
+    code: ["Unlocked addresses", "Reads your site's source code and lists every address that shows or changes data without asking for a login or a role.", "Folder with the source code", "C:\\sites\\school"],
+    log: ["Signs of a break-in", "Reads your web server's log: guessed passwords, secret files handed out, lists of people copied, scripts that changed data.", "Log file or folder", "C:\\logs\\access.log"],
+    file: ["Suspicious file", "Judges a file or folder without opening or running it. With a free key, VirusTotal and MalwareBazaar are asked about its fingerprint. The file itself never leaves this computer.", "File or folder", "C:\\Users\\me\\Downloads\\invoice.pdf"],
+    watch: ["Changed files", "The first look remembers every file of your site. Later looks tell you what is new, changed or gone.", "Your site's folder", "C:\\sites\\school"] };
+  const m = $("#main"); m.replaceChildren(el("h2", {}, "My website's files"), el("p", { class: "mu" }, "For your own site. Everything is read on the computer AEGIS runs on; nothing is changed or uploaded."));
+  for (const [k, [title, what, label, ph]] of Object.entries(OWN)) {
+    const inp = el("input", { placeholder: ph, style: "width:100%", "aria-label": label }), yes = el("input", { type: "checkbox" }), res = el("div", {});
+    const btn = el("button", { class: "act", onclick: async () => {
+      btn.disabled = true; res.replaceChildren(el("p", { class: "mu" }, "Reading…"));
+      try {
+        const r = await api("/own/" + k, { method: "POST", body: JSON.stringify({ paths: [inp.value], accept: yes.checked }) });
+        res.replaceChildren(el("p", {}, el("b", {}, r.complete ? `${r.findings} point(s) to look at. ` : "Not assessed. "), r.summary), r.lines.length ? el("pre", { style: "max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" }, r.lines.join("\n")) : null,
+          r.findings ? el("button", { class: "ghost", onclick: () => { current = r.scan_id; tab = "fix"; render(); } }, "Open fix list →") : null);
+      } catch (e) { res.replaceChildren(el("p", { class: "bad" }, "Error: " + e.message)); }
+      btn.disabled = false; } }, "Check");
+    m.append(el("div", { class: "card" }, el("h3", { style: "margin-top:0" }, title), el("p", { class: "mu" }, what), el("label", {}, label), inp,
+      k === "watch" ? el("p", {}, el("label", { style: "display:flex;gap:8px;align-items:center" }, yes, " The changes are my own: remember the new state")) : null, el("p", {}, btn), res));
+  }
 }
 // ---------- New assessment ------------------------------------------------------------------
 async function newScan() {

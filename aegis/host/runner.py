@@ -66,7 +66,7 @@ def load_report(path: str) -> dict:
 
 
 def _persist(store: Store, hostname: str, kind: str, findings: list[Finding], checks: list[dict], tools: list[dict], assets: list[dict],
-             authorised_by: str, statement: str, na: list[dict], params: dict) -> str:
+             authorised_by: str, statement: str, na: list[dict], params: dict, caps=None) -> str:
     url = f"host://{hostname}"
     auth = Authorisation(authorised_by=authorised_by, statement=statement, expires_at=time.time() + 3600, profile="passive")
     auth.validate()
@@ -88,7 +88,7 @@ def _persist(store: Store, hostname: str, kind: str, findings: list[Finding], ch
     deduped = correlation.deduplicate(findings)
     paths = correlation.attack_paths(deduped)
     ranked = risk.rank(deduped)
-    caps = coverage.HOST_CAPABILITIES
+    caps = caps or coverage.HOST_CAPABILITIES
     cov = coverage.compute(checks, tools, caps=caps)
     store.clear_findings(sid)
     store.add_findings(sid, [f for f, _ in ranked])

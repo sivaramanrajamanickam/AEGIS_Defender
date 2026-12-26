@@ -29,7 +29,9 @@
 | Business-logic flaws | **none (gap)** | human tester | Cannot be automated reliably - manual |
 | Rate limiting / brute-force protection | **none (gap)** | profile advanced + test account | NOT IMPLEMENTED yet |
 | Insider threat / admin activity / persistence | **none (gap)** | Wazuh/osquery agent or log access | NOT IMPLEMENTED yet (needs host access) |
-| Malware & file integrity | **none (gap)** | host access (ClamAV/YARA/AIDE) | NOT IMPLEMENTED yet (needs host access) |
+| Malware & file integrity | `aegis file-check`, `aegis watch-files`, `aegis malware-scan`, ClamAV if installed | access to the files | Signs, known fingerprints and changes since the last look; no reverse engineering |
+| Signs of a break-in | `aegis log-check` | the web server's log files | Apache, Nginx, IIS, JSON, SSH |
+| Unlocked addresses in the source code | `aegis code-check` | the source code | Next.js, Express, Flask, FastAPI, plain PHP |
 | Cloud / container configuration | **none (gap)** | cloud credentials (read-only) / cluster access | NOT IMPLEMENTED yet |
 
 ## Tool inventory: licence, cost, integration

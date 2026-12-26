@@ -22,6 +22,15 @@ jobs:
           assert not [n for n in names[2:] if n in bad], "a well-known name was accused"
           assert "malware.testcategory.com" in bad, "the test name for malware was not recognised"
           PY
+      - name: File check - both services answer at the addresses AEGIS uses (a wrong key must be refused, nothing private is sent)
+        run: |
+          python - <<'PY'
+          from aegis import filecheck as F
+          r = F.look("eicar-like.txt", b"harmless sample of AEGIS")
+          F.ask([r], "0" * 64, "0" * 48)
+          print(r.asked)
+          assert all("key was refused" in v for v in r.asked.values()), "a service answered in an unexpected way"
+          PY
       - name: Sample shop, weak and clean copy
         run: |
           python - <<'PY'

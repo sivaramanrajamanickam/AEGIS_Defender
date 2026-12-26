@@ -201,6 +201,33 @@ async def host_audit(req: HostReq):
     return {"scan_id": sid}
 
 
+class OwnReq(BaseModel):
+    paths: list[str]
+    remember: str | None = None
+    accept: bool = False
+    offline: bool = False
+
+
+@app.post("/api/own/{kind}", dependencies=[Depends(auth)])
+async def own_check(kind: str, req: OwnReq):
+    """Source code, log files, suspicious files or changed files of an own site, on the computer AEGIS runs on."""
+    from . import owncheck
+    if kind not in owncheck.KINDS:
+        raise HTTPException(404, "unknown check")
+    paths = [p.strip() for p in req.paths if p.strip()]
+    if not paths:
+        raise HTTPException(400, "Give a file or folder on this computer")
+
+    def work():
+        r = owncheck.run(kind, paths, remember=req.remember or None, accept=req.accept, online=not req.offline)
+        return r, owncheck.store(store, kind, r)
+    try:
+        r, sid = await asyncio.to_thread(work)
+    except (OSError, ValueError, KeyError) as e:
+        raise HTTPException(400, str(e))
+    return {"scan_id": sid, "summary": r["summary"], "complete": r["complete"], "findings": len(r["findings"]), "lines": r["lines"][:400]}
+
+
 @app.get("/api/scans", dependencies=[Depends(auth)])
 def scans():
     out = []

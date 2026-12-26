@@ -360,6 +360,25 @@ def cmd_malware(a):
     return 0
 
 
+def cmd_own(a):
+    """code-check, log-check, file-check, watch-files: what only the owner of a site can look at"""
+    from . import owncheck
+    try:
+        r = owncheck.run(a.kind, a.paths, remember=getattr(a, "remember", None), accept=getattr(a, "accept", False), skip=tuple(getattr(a, "skip", None) or ()), online=not getattr(a, "offline", False))
+    except (OSError, ValueError, KeyError) as e:
+        print(f"ERROR: {e}", file=sys.stderr); return 2
+    if r["lines"]:
+        print("\n".join(r["lines"][:400]) + "\n")
+    if a.kind != "file":
+        for f in sorted(r["findings"], key=lambda f: ["critical", "high", "medium", "low", "info"].index(f.severity))[:60]:
+            print(f"[{f.severity.upper()}] {f.title}  ({f.verification})\n  Seen: {f.evidence}\n  Do:   {f.remediation}\n")
+    print(r["summary"])
+    if a.out:
+        store = Store()
+        _host_finish(store, owncheck.store(store, a.kind, r), a.out)
+    return 2 if not r["complete"] else 1 if any(f.severity in ("critical", "high", "medium") for f in r["findings"]) else 0
+
+
 def cmd_serve(a):
     import uvicorn
     uvicorn.run("aegis.api:app", host=a.host, port=a.port)
@@ -414,6 +433,17 @@ def main(argv=None):
     m = sp.add_parser("malware-scan", help="Scan a folder (web root, uploads, downloads) for malware indicators")
     m.add_argument("path"); m.add_argument("--authorised-by", default="self"); m.add_argument("--statement", default="Malware scan of folder by its owner")
     m.add_argument("--out"); m.set_defaults(f=cmd_malware)
+    for kind, name, what, hlp in (("code", "code-check", "Folder with the site's source code", "Read a site's source code and list the addresses that use data without asking for login and role"),
+                                  ("log", "log-check", "Log files or folders of the web server", "Look for signs of a break-in in web server and SSH logs"),
+                                  ("file", "file-check", "Files or folders", "Judge suspicious files without running them; asks VirusTotal and MalwareBazaar about the fingerprint when a key is set"),
+                                  ("watch", "watch-files", "The site's folder", "Remember every file of a site and tell what changed since the last look")):
+        o = sp.add_parser(name, help=hlp); o.add_argument("paths", nargs="+" if kind in ("log", "file") else 1, help=what); o.add_argument("--out", help="Also write a report (HTML, JSON and CSV) here")
+        if kind == "file":
+            o.add_argument("--offline", action="store_true", help="Ask nobody, look only on this computer")
+        if kind == "watch":
+            o.add_argument("--remember", help="Where the memory of the last look is kept (not inside the folder)"); o.add_argument("--accept", action="store_true", help="The changes are my own: remember the new state")
+            o.add_argument("--skip", action="append", help="Leave these files out, e.g. 'uploads/*.jpg' (repeatable)")
+        o.set_defaults(f=cmd_own, kind=kind)
     k = sp.add_parser("kev-check", help="Check a list of products and versions against every flaw on CISA's 'known exploited' list (offline)")
     k.add_argument("--inventory", required=True, help="CSV file with the header vendor,product,version (optional: name)"); k.add_argument("--owner", default="inventory", help="Name shown in the results")
     k.add_argument("--out", help="Also write the results as JSON here"); k.set_defaults(f=cmd_kev_check)

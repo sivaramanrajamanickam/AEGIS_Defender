@@ -15,12 +15,16 @@
 | **Stolen passwords** (`aegis password-check`) | Known leaked passwords, by the first five letters of a fingerprint; the password never leaves the computer | "This password is already on the criminals' list." |
 | **Phishing** (`aegis phishing-check`) | A saved e-mail, a link, or look-alike names of your domain | "This message only pretends to come from your bank." |
 | **Settings files** (`aegis lint FILE`) | OpenAPI descriptions and nginx, Traefik, Envoy or Caddy settings | "The door is open in the plan already." |
+| **Unlocked addresses** (`aegis code-check FOLDER`) | Reads your site's source code and lists every address that shows or changes data without asking for login and role | "This door has no lock, although nobody sees the door." |
+| **Signs of a break-in** (`aegis log-check FILE`) | Apache, Nginx, IIS, JSON and SSH logs: a login that worked after many wrong ones, secret files handed out, lists copied, scripts that changed data | "Did somebody already walk through the open door?" |
+| **Suspicious file** (`aegis file-check FILE`) | Real type, hidden code, macros, tricky names; with free keys also VirusTotal and MalwareBazaar, by fingerprint only | "This picture is really a program." |
+| **Changed files** (`aegis watch-files FOLDER`) | What is new, changed or gone since the last look | "Somebody else has been editing your site." |
 | **Staged penetration test** (`aegis pentest`) | All steps in order, on a throw-away copy on your own computer only | "A rehearsal burglary on a model of the house." |
 | **Computer audit** | See SETUP_GUIDE Part 3 | "Your laptop's front door and windows." |
 
 Confidence tags: **Confirmed** = AEGIS observed it directly. **Likely** = strong signal, verify. **Needs manual check** = a person must judge. Items that could not be read (for example BitLocker without Administrator rights) are listed as *not assessed*, never as weaknesses.
 
-Commands: `aegis scan`, `aegis host`, `aegis malware-scan PATH`, `aegis kev-check FILE.csv`, `aegis visitor-check`, `aegis password-check`, `aegis phishing-check`, `aegis pentest`, `aegis lint`, `aegis report`, `aegis update`, `aegis serve`, `aegis tools`.
+Commands: `aegis scan`, `aegis host`, `aegis malware-scan PATH`, `aegis kev-check FILE.csv`, `aegis visitor-check`, `aegis password-check`, `aegis phishing-check`, `aegis pentest`, `aegis lint`, `aegis code-check`, `aegis log-check`, `aegis file-check`, `aegis watch-files`, `aegis report`, `aegis update`, `aegis serve`, `aegis tools`.
 
 If a site does not answer, AEGIS says **NOT ASSESSED** and ends with exit code 3. That is never a clean result.
 
@@ -32,3 +36,16 @@ Which layer is looked at by what:
 | 2. Outside scripts and services | Visitor view: list of outside addresses, comparison with the maker's original, change since the last look (`--remember FILE`) |
 | 3. What happens in the visitor's browser | Visitor view |
 | 4. DNS, certificate, domain reputation | Web checks and visitor view |
+
+## For your own website: code, logs and files
+
+All four run on your own computer, in the dashboard under **My website's files** or as commands. Nothing is changed and no file is uploaded.
+
+1. `aegis code-check C:\sites\school` lists the unlocked addresses. Repair the ones marked critical first.
+2. `aegis log-check access.log` looks whether somebody has already used them. Ask your hosting company for the log if you cannot find it.
+3. `aegis file-check C:\sites\school` looks for back doors. A single download works too.
+4. `aegis watch-files C:\sites\school` remembers the clean state. Run it again once a week, and with `--accept` after your own updates.
+
+**Free keys (optional):** make an account at virustotal.com and at auth.abuse.ch, then set `AEGIS_VT_KEY` and `AEGIS_ABUSECH_KEY` on your computer. The free VirusTotal key is for private use with few questions, so AEGIS waits 15 seconds between files and asks about 40 at most. Never put a key into a repository.
+
+**Private data:** logs hold visitors' addresses, and source code can hold passwords. Keep both, and the reports, out of public repositories.
