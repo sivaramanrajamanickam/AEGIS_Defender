@@ -171,7 +171,12 @@ class Stateful:
                             extra.append((label, cl, u.split("#")[0]))
         looked, seen_by = 0, {}
         todo = list(dict.fromkeys(self.views(plain) + extra))
-        for label, cl, u in todo + todo[:30]:                       # twice: behind a load balancer the second copy of the site may hold the record
+        own = {f["action_url"].split("?")[0] for f, _, _ in forms} | {(f.get("page") or "").split("#")[0] for f, _, _ in forms} | {u for _, _, u in extra}
+        again = sorted(todo, key=lambda t: t[2] not in own)[:10] * 6           # a site often runs as several copies and only one of them may hold the record: the likeliest pages are asked again until it shows
+        shown: set = set()
+        for i, (label, cl, u) in enumerate(todo + todo[:30] + again):
+            if i >= len(todo) + len(todo[:30]) and all(mk in shown for mk, s in sent.items() if s[3] == "html"):
+                break
             r = await self.req(cl, u)
             if r is None:
                 continue
@@ -181,6 +186,7 @@ class Stateful:
             for mk, (key, fld, who, kind) in sent.items():
                 if mk not in txt:
                     continue
+                shown.add(mk)
                 seen_by.setdefault(u, {})[label] = who
                 if kind == "html" and html and f'data-aegis="{mk}"' in txt:
                     self.add(f"probe:stored:{urlparse(key).path}:{fld}", f"Text saved through '{fld}' is shown to others as live HTML (stored XSS)", "high", key,

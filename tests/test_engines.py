@@ -283,3 +283,32 @@ def test_words_that_change_data():
     assert not any(c(p) for p in ("/api/school/getStaff", "/api/news", "/api/address", "/api/report", "/api/settings", "/edit-profile", "/api/management", "/api/returns"))
     goods = '[{"id":1,"name":"Pen","picture":"a.png"},{"id":2,"name":"Book","picture":"b.png"},{"id":3,"name":"Bag","picture":"c.png"}]'
     assert apiexpo.people(goods, "/api/products")[0] == 0 and apiexpo.people(goods, "/api/getStaff")[0] == 3
+
+
+def test_saved_text_is_found_when_the_site_runs_as_several_copies():
+    """Four copies, each with its own memory, answer in turn: the record sits in one of them."""
+    import asyncio
+    from types import SimpleNamespace as NS
+    from aegis.modules import stateful
+    st = stateful.Stateful.__new__(stateful.Stateful)
+    st.__dict__.update(aud=NS(base="http://127.0.0.1:1", host="127.0.0.1"), n=0, rules=set(), out=[], notes=[])
+    page, form = "http://127.0.0.1:1/c", {"action_url": "http://127.0.0.1:1/c", "page": "http://127.0.0.1:1/c", "method": "post", "inputs": [{"name": "body", "type": "text"}]}
+    st.sources = [("visitor", None, NS(texts={}, pages={}, api_urls=[], path_templates=()))]
+    copies, turn = [[], [], [], []], [0]
+
+    def answer(text=""):
+        return NS(status_code=200, text=text, url=page, headers={"content-type": "text/html"})
+
+    async def submit(cl, f, values, plain, **kw):
+        copies[3].append(values["body"])
+        return answer()
+
+    async def req(cl, url, method="GET", **kw):
+        turn[0] += 1
+        return answer("".join(copies[turn[0] % 4]))
+
+    async def nothing(seen):
+        return None
+    st.submit, st.req, st.ownership, st.forms, st.views = submit, req, nothing, lambda: [(form, "visitor", None)], lambda plain: [("visitor", None, page)]
+    asyncio.run(st.store_and_look())
+    assert [f.rule_id for f in st.out] == ["probe:stored:/c:body"]
