@@ -89,6 +89,9 @@ async def one(app, gt_apps, apps_dir, mode="catalogue"):
         state = scoring.NOT_TESTED
     if state == scoring.MISSED and app["cwe_id"] in INCONCLUSIVE and any(re.search(INCONCLUSIVE[app["cwe_id"]], f.rule_id) for f in fs):
         state = scoring.MANUAL
+    if state == scoring.MISSED:                                     # why: what each engine says it did, so that a miss can be explained and not guessed at
+        steps = [c for c in getattr(wa, "checks", []) if c.id in ("crawl", "param-probes", "stateful", "multi-step", "every-mode")] if not err else []
+        print(f"  why {app['app_id']}: " + " | ".join(f"{c.id} {c.status}: {c.detail[:300]}" for c in steps))
     return app, state, [f.rule_id for f in hit][:2], err, time.time() - t0
 
 

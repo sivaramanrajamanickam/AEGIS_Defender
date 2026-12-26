@@ -382,7 +382,7 @@ def jsapp():
 @pytest.mark.skipif(not _have_browser(), reason="no headless browser available")
 @pytest.mark.parametrize("mode", ["form", "browser"])
 def test_browser_login_on_javascript_form(jsapp, mode):
-    """mode=form must fall back to the browser by itself when the page source has no form (the chsmelaka.com case)."""
+    """mode=form must fall back to the browser by itself when the page source has no form."""
     cfg = AuthConfig([Account("user", "alice", "jspass-4Z!k")], jsapp + "/auth/login", mode)
     wa = run(jsapp, profile="active_safe", auth_cfg=cfg, crawl={"enabled": True, "max_pages": 20, "max_depth": 2, "max_seconds": 60, "js": True})
     sess = next(a for a in wa.assets if a["type"] == "auth_session")

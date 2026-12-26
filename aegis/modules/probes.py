@@ -92,16 +92,20 @@ async def timed_probe(send, base_value="1"):
     tb = min(await t(base_value), await t(base_value))             # the quickest answer is the honest one: a busy machine only ever adds time
     for kind, bad, ctl, label in TIMED:
         pre = base_value if kind == "sqli" else ""
-        tp = await t(pre + bad)
-        if FIVE in bad and 0.7 <= tp - tb < 2.2:               # SQLite cannot wait, it can only compute, and a fast server is done early: three times the work must take clearly longer
-            first, bad = min(tp, await t(pre + bad)), bad.replace(FIVE, FIFTEEN)
-            tp = await t(pre + bad)
-            if tp - tb < 1.8 * (first - tb):
-                continue
-        if tp - tb >= 2.2:
-            tc = min(await t(pre + ctl), await t(pre + ctl))
-            if tc - tb < 1.2 and (tp2 := await t(pre + bad)) - tc >= 2.0:       # slow again when asked again, quick in between
-                return kind, label, min(tp, tp2)
+        for _ in range(2):                                         # a delay that was clearly there but failed the comparison is measured once more from the start: one busy moment must not hide it
+            work = bad
+            tp = await t(pre + work)
+            if tp - tb < 0.7 or (FIVE not in work and tp - tb < 2.2):
+                break
+            if FIVE in work and tp - tb < 2.2:                     # SQLite cannot wait, it can only compute, and a fast server is done early: three times the work must take clearly longer
+                first, work = min(tp, await t(pre + work)), work.replace(FIVE, FIFTEEN)
+                tp = await t(pre + work)
+                if tp - tb < 1.8 * (first - tb):
+                    continue
+            if tp - tb >= 2.2:
+                tc = min(await t(pre + ctl), await t(pre + ctl))
+                if tc - tb < 1.2 and (tp2 := await t(pre + work)) - tc >= 2.0:       # slow again when asked again, quick in between
+                    return kind, label, min(tp, tp2)
     return None
 
 

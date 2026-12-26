@@ -147,6 +147,7 @@ class Stateful:
         for label, _, u in self.views(plain):
             res = next(r for lb, _, r in self.sources if lb == label)
             before[(label, u)] = bool(SQL_ERR.search(res.texts.get(u, "")))
+        lost = 0
         sent: dict = {}                                            # marker -> (form url, field, who, kind)
         extra: list[tuple] = []                                    # pages the answers point to
         for f, label, cl in forms:
@@ -159,7 +160,10 @@ class Stateful:
                     if ADDRESSISH.search(fld):
                         val = f'"{val}"@bench.test' if kind == "html" else f"{mk}'@bench.test"
                     r = await self.submit(cl, f, {fld: val}, plain)
+                    if kind == "html" and (r is None or r.status_code >= 500):      # one hiccup of a busy server must not hide a finding
+                        r = await self.submit(cl, f, {fld: val}, plain)
                     if r is None or r.status_code >= 500:
+                        lost += 1
                         continue
                     sent[mk] = (key, fld, label, kind)
                     for u in [str(r.url)] + [urljoin(key, h) for h in crawler.parse_html(r.text[:200_000]).links[:15] if "html" in r.headers.get("content-type", "")]:
@@ -192,7 +196,7 @@ class Stateful:
                              f"A single quote saved in '{fld}' ({who}) was accepted. The page {path}, which showed no error before, then printed a database error ({m.group(0)[:50]}) next to AEGIS' marker. Page opened as {label}.",
                              "Saved text is later pasted into a database command: attackers can read or change the database although the form itself looks safe.",
                              "Use parameterised queries everywhere, also for values that come out of your own database.", ["CWE-89"], CONF, "high")
-        self.notes.append(f"{len(sent)} marked submissions through {len(forms)} forms, {looked} pages looked at afterwards")
+        self.notes.append(f"{len(sent)} marked submissions through {len(forms)} forms ({lost} not accepted), {looked} pages looked at afterwards")
         await self.ownership(seen_by)
 
     async def ownership(self, seen_by: dict):
