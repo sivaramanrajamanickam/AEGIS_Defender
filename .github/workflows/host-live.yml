@@ -56,7 +56,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item "$env:USERPROFILE\Documents\AEGIS_reports\*" out -ErrorAction SilentlyContinue
           Copy-Item client.json, client_report.* out -ErrorAction SilentlyContinue
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-host-audit
@@ -101,7 +101,7 @@ jobs:
           assert row["status"]=="tested", "package CVE matching (OSV) did not run: "+row["detail"]
           print("\n".join(f["title"]+" | "+",".join(f.get("cve",[])[:3]) for f in rep["findings"] if f["category"]=="vulnerable-software")[:3000])
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: linux-host-audit
