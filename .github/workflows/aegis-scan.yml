@@ -133,7 +133,7 @@ jobs:
             if [ -n "$USEL" ] && [ -n "$PSEL" ]; then ARGS+=(--user-selector "$USEL" --pass-selector "$PSEL"); fi
           fi
           aegis scan "$TARGET" --authorised-by "$BY" --statement "$STATEMENT" --profile "$PROFILE" --max-rps "$RPS" --days 1 --out report.html "${ARGS[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: aegis-report
