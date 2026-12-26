@@ -1,5 +1,5 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-25
+Generated 2026-12-26
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
@@ -65,13 +65,3 @@ Generated 2026-12-25
 | 2026-11-27 | CVE-2026-120705 | OSGeo GeoServer | OSGeo GeoServer XML Injection Vulnerability |
 | 2026-11-27 | CVE-2026-129243 | OSGeo GeoServer | OSGeo GeoServer Incorrect Authorization Vulnerability |
 | 2026-11-27 | CVE-2026-136716 | Drupal Core | Drupal Core Improper Check for Unusual or Exceptional Conditions Vulnerability |
-| 2026-11-25 | CVE-2026-103406 | Hewlett Packard Enterprise (HPE) Juniper Session Smart Conductor and Session Smart Router | Hewlett Packard Enterprise (HPE) Juniper Session Smart Conductor and Session Smart Router OS Command Injection Vulnerability |
-| 2026-11-25 | CVE-2026-133469 | Vates Xen Orchestra | Vates Xen Orchestra Improper Validation of Specified Type of Input Vulnerability |
-| 2026-11-25 | CVE-2025-41450 | Danfoss AK-SM 800A Series | Danfoss AK-SM 800A Series Improper Authentication Vulnerability |
-| 2026-11-25 | CVE-2023-25914 | Danfoss AK-SM 800A Series | Danfoss AK-SM 800A Series Path Traversal Vulnerability |
-| 2026-11-25 | CVE-2023-25915 | Danfoss AK-SM 800A Series | Danfoss AK-SM 800A Series Improper Input Validation Vulnerability |
-| 2026-11-25 | CVE-2026-133324 | Mitel MiCollab | Mitel MiCollab Not Failing Securely Vulnerability |
-| 2026-11-25 | CVE-2026-133275 | Mitel MiCollab | Mitel MiCollab Unrestricted Upload of File with Dangerous Type Vulnerability |
-| 2026-11-25 | CVE-2026-133311 | Mitel MiCollab | Mitel MiCollab Weak Authentication Vulnerability |
-| 2026-11-25 | CVE-2026-133303 | Mitel MiCollab | Mitel MiCollab XML Injection Vulnerability |
-| 2026-11-25 | CVE-2026-133323 | Mitel MiCollab | Mitel MiCollab OS Command Injection Vulnerability |
