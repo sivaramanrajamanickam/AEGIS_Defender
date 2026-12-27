@@ -1,6 +1,6 @@
 """What strangers can already find out about a website without touching it (open sources, "OSINT").
 
-Asked are public lists only: certificate logs (crt.sh) for host names, Shodan InternetDB for ports and flaws seen on the server's address, the Wayback Machine for old addresses and documents. The site
+Asked are public lists only: certificate logs (crt.sh, or Cert Spotter when it is down) for host names, Shodan InternetDB for ports and flaws seen on the server's address, the Wayback Machine for old addresses and documents. The site
 itself gets no request from this module. Sent to those services are only the site's name and its public IP address. It looks at the site, not at people: names of persons are not searched for, and file
 names are not printed, because on a school site they can hold names."""
 from __future__ import annotations
@@ -17,7 +17,7 @@ import httpx
 from . import exploits
 from .models import Finding, Verification as V
 
-CRT, IDB, CDX = "https://crt.sh/", "https://internetdb.shodan.io/", "https://web.archive.org/cdx/search/cdx"
+CRT, SPOT, IDB, CDX = "https://crt.sh/", "https://api.certspotter.com/v1/issuances", "https://internetdb.shodan.io/", "https://web.archive.org/cdx/search/cdx"
 TELLING = re.compile(r"(?i)(?:^|[.-])(dev|develop|test|testing|stage|staging|uat|qa|old|backup|bak|beta|demo|sandbox|internal|intranet|admin|vpn|db|database|sql|git|gitlab|jenkins|jira|phpmyadmin|cpanel|webmail|ftp|remote|api-dev|preprod)\d*(?=[.-])")
 DOCS = re.compile(r"(?i)\.(pdf|docx?|xlsx?|pptx?|csv|ods|odt|txt|rtf|zip|rar|7z|sql|bak|mdb|accdb)$")
 SHEETS = {"xls", "xlsx", "csv", "ods", "mdb", "accdb", "sql", "bak", "zip", "rar", "7z"}
@@ -76,8 +76,13 @@ async def look(host: str, want_archive: bool = True, client: httpx.AsyncClient |
         findings.append(Finding(title=title, category="public-exposure", severity=sev, asset=host, source="aegis-leaks", rule_id=f"leak:{rule}", evidence=evidence, impact=impact, remediation=fix, verification=ver, **{"confidence": "high", "url": f"https://{host}/", "cwe": ["CWE-200"], **kw}))
 
     async def certificates():
-        r = await _ask(c, CRT, q=f"%.{domain}", output="json")
-        found = names(r.json() if r.status_code == 200 and r.text.strip() else [], domain)
+        try:
+            r = await _ask(c, CRT, q=f"%.{domain}", output="json")
+            rows, where = r.json() if r.status_code == 200 and r.text.strip() else [], "crt.sh"
+        except (RuntimeError, ValueError):                  # crt.sh is often down: a second reader of the same logs
+            r = await _ask(c, SPOT, domain=domain, include_subdomains="true", expand="dns_names")
+            rows, where = [{"name_value": "\n".join(x.get("dns_names") or [])} for x in (r.json() if r.status_code == 200 else [])], "Cert Spotter, first page only, because crt.sh did not answer"
+        found = names(rows, domain)
         others = [n for n in found if n not in (host, domain, "www." + domain)]
         assets.extend({"type": "subdomain", "value": n, "source": "certificate log"} for n in others[:300])
         telling = [n for n in others if TELLING.search(n[: -len(domain)])]
@@ -85,7 +90,7 @@ async def look(host: str, want_archive: bool = True, client: httpx.AsyncClient |
             add(f"Names of test, old or internal areas are public ({len(telling)})", "low", "telling-names", f"Certificate logs, which anybody can search, list: {', '.join(telling[:12])}. AEGIS did not contact them.",
                 "Test and old copies are often less protected and hold the same data. Attackers start their search with exactly these names.",
                 "Check each name: does it still answer, and does it need to be public? Switch off what is not used, put the rest behind a login or VPN, and scan it separately with permission. A name cannot be removed from the logs.")
-        return f"{len(found)} host names of {domain}, {len(telling)} sound like test or internal areas"
+        return f"{len(found)} host names of {domain}, {len(telling)} sound like test or internal areas ({where})"
 
     async def address():
         ip = host

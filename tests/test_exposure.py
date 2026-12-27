@@ -119,6 +119,19 @@ def test_leak_search_finds_names_ports_and_old_files_without_touching_the_site()
     assert "2 documents" in d.title and "Ahmad" not in json.dumps(d.to_dict())                                   # a pupil's name in a file name is never printed
 
 
+def test_second_reader_of_certificate_logs(monkeypatch):
+    async def nap(_):
+        return None
+    monkeypatch.setattr(leaks.asyncio, "sleep", nap)
+
+    def down(r):
+        if r.url.host == "crt.sh":
+            return httpx.Response(502)
+        return httpx.Response(200, json=[{"dns_names": ["old.school.my", "x.other.my"]}]) if r.url.host == "api.certspotter.com" else _public(r)
+    fs, assets, log, _ = _look("www.school.my", down)
+    assert log[0]["status"] == "ok" and "Cert Spotter" in log[0]["detail"] and [a["value"] for a in assets if a["type"] == "subdomain"] == ["old.school.my"]
+
+
 def test_leak_search_says_what_it_could_not_ask(monkeypatch):
     async def nap(_):
         return None
