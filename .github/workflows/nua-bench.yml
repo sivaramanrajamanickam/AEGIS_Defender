@@ -20,7 +20,7 @@ jobs:
           - {lab: "05", kind: nua5, port: 3002}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
       - name: Start Nua-Bench lab ${{ matrix.lab }} (throw-away containers on this runner)
