@@ -11,7 +11,7 @@ jobs:
       matrix: {python: ["3.10", "3.12", "3.13"]}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "${{ matrix.python }}", cache: pip}
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q
@@ -28,7 +28,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e ".[dev,postgres]"
       - name: Test suite against PostgreSQL
@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}                    # the secret scan compares commits, so it needs the history
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e . bandit pip-audit
       - name: Bandit (SAST on AEGIS)

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: git pull -q --rebase origin main || true
       - run: git clone -q --depth 1 https://github.com/projectdiscovery/nuclei-templates /tmp/nt
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: pip install -q -e .
       - name: Rebuild the version rules for every entry (stops, and keeps the old rules, if any record is missing)

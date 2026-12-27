@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
       - name: Reputation - the providers' own harmless test names must be refused, well-known names must not
