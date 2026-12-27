@@ -14,6 +14,21 @@ from .registry import check_all
 from .scope import Authorisation, Scope, ScopeError
 
 
+def cmd_exploits(a):
+    from . import exploits
+    rows = exploits.search(" ".join(a.words))
+    if a.json:
+        print(json.dumps(rows, indent=1)); return 0
+    for x in rows:
+        print(f"\n{x['cve']} - attacker gets: {x['gain']}" + (" (needs an account on the computer first)" if x["local"] else "") + f"\n  {x['how']}")
+        for m in x["msf"][:3]:
+            print(f"  Metasploit  {m['module']}  ({m['title']}; reliability: {m['rank']})")
+        for e in x["edb"][:3]:
+            print(f"  Exploit-DB  {e['url']}  ({e['title']})")
+    print(f"\n{len(rows)} flaws with public attack code. List from {exploits.index()['made']}. " + ("" if rows else "Nothing found does not mean safe: only flaws with a CVE number and public code are in this list."))
+    return 0
+
+
 def cmd_tools(a):
     rows = check_all(deep=True)
     if a.json:
@@ -89,7 +104,7 @@ def cmd_scan(a):
         tid = register_target(store, a.url, scope, auth, a.project)
     except ScopeError as e:
         print(f"REFUSED: {e}", file=sys.stderr); return 2
-    sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None,
+    sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else None, with_tools=[x.strip() for x in (a.with_tools or "").split(",") if x.strip()],
                                max_parallel=a.parallel, enrich=not a.offline,
                                progress=lambda t, m: print(f"[{t}] {m}", flush=True),
                                crawl={"enabled": not a.no_crawl, "max_pages": a.crawl_pages, "max_depth": a.crawl_depth, "js": a.js_crawl, "visitor": a.visitor_view, **({"repo": a.repo} if a.repo and a.profile != "passive" else {})}, auth_cfg=auth_cfg, zap_active=a.zap_active))
@@ -139,7 +154,7 @@ def cmd_pentest(a):
         tid = register_target(store, a.url, scope, auth, "pentest")
     except ScopeError as e:
         print(f"REFUSED: {e}", file=sys.stderr); return 2
-    sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else [], enrich=not a.offline, progress=lambda t, m: print(f"[{t}] {m}", flush=True),
+    sid = asyncio.run(run_scan(store, tid, repo=a.repo, tools=a.tools.split(",") if a.tools else [], with_tools=[x.strip() for x in (a.with_tools or "").split(",") if x.strip()], enrich=not a.offline, progress=lambda t, m: print(f"[{t}] {m}", flush=True),
                                crawl={"enabled": True, "max_pages": 80, "js": a.js_crawl}, auth_cfg=cfg))
     data = json.loads(report.json_report(store, sid))
     raw = next((json.loads(t.raw_output or "{}") for t in store.tool_execs(sid) if t.tool == "aegis-web"), {})
@@ -388,6 +403,8 @@ def cmd_serve(a):
 def main(argv=None):
     p = argparse.ArgumentParser("aegis", description="AEGIS website security assessment suite")
     sp = p.add_subparsers(dest="cmd", required=True)
+    x = sp.add_parser("exploits", help="Look up public attack code by CVE number or program and version (Exploit-DB and Metasploit titles; nothing is downloaded or run)")
+    x.add_argument("words", nargs="+", metavar="CVE-or-program", help="e.g. CVE-2017-0144   or   openssh 7.2"); x.add_argument("--json", action="store_true"); x.set_defaults(f=cmd_exploits)
     t = sp.add_parser("tools", help="Show which tools are installed AND actually operational"); t.add_argument("--json", action="store_true"); t.set_defaults(f=cmd_tools)
     s = sp.add_parser("scan", help="Authorised scan of one target")
     s.add_argument("url"); s.add_argument("--authorised-by", required=True, help="Who authorised testing (client/contact)")
@@ -399,6 +416,7 @@ def main(argv=None):
     s.add_argument("--max-rps", type=float, default=5); s.add_argument("--parallel", type=int, default=2)
     s.add_argument("--repo", help="Path to client source code for SAST/secrets/dependency scans")
     s.add_argument("--allow-private", action="store_true", help="Allow private/loopback IP targets (lab or internal client networks only)")
+    s.add_argument("--with", dest="with_tools", metavar="NAMES", help="Also run optional tools, comma separated: gobuster (hidden pages), sqlmap and xsstrike (only on a test copy: advanced, approved write tests, manifest marked disposable)")
     s.add_argument("--tools"); s.add_argument("--project", default="default"); s.add_argument("--out")
     s.add_argument("--offline", action="store_true", help="Skip KEV/EPSS lookups")
     s.add_argument("--no-crawl", action="store_true", help="Do not follow links (home page + known paths only)")
@@ -461,7 +479,7 @@ def main(argv=None):
     pt.add_argument("url"); pt.add_argument("--authorised-by", required=True); pt.add_argument("--statement", required=True); pt.add_argument("--throwaway", action="store_true", help="Confirm that this is a disposable copy")
     pt.add_argument("--account", action="append", metavar="LABEL:USERNAME", help="Test account; two ordinary ones allow user-against-user tests. Password from env AEGIS_PASS_<LABEL> or a prompt")
     pt.add_argument("--login-url"); pt.add_argument("--login-mode", choices=["form", "json", "oauth", "browser"], default="form"); pt.add_argument("--repo", help="Source code of the application: finds addresses that nothing links to")
-    pt.add_argument("--js-crawl", action="store_true"); pt.add_argument("--tools", help="Extra scanners, comma separated"); pt.add_argument("--offline", action="store_true"); pt.add_argument("--max-rps", type=float, default=15); pt.add_argument("--out")
+    pt.add_argument("--js-crawl", action="store_true"); pt.add_argument("--tools", help="Extra scanners, comma separated"); pt.add_argument("--with", dest="with_tools", metavar="NAMES", help="Optional tools as well: gobuster,sqlmap,xsstrike"); pt.add_argument("--offline", action="store_true"); pt.add_argument("--max-rps", type=float, default=15); pt.add_argument("--out")
     pt.set_defaults(f=cmd_pentest)
     lb = sp.add_parser("lab", help="Run the sample vulnerable school app (SAMPLE data, local only) for practice and for checking AEGIS")
     lb.add_argument("--mode", choices=["vulnerable", "secure"], default="vulnerable"); lb.add_argument("--port", type=int, default=8099); lb.set_defaults(f=cmd_lab)

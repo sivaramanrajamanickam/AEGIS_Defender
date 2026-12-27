@@ -19,12 +19,16 @@
 | **Signs of a break-in** (`aegis log-check FILE`) | Apache, Nginx, IIS, JSON and SSH logs: a login that worked after many wrong ones, secret files handed out, lists copied, scripts that changed data | "Did somebody already walk through the open door?" |
 | **Suspicious file** (`aegis file-check FILE`) | Real type, hidden code, macros, tricky names; with free keys also VirusTotal and MalwareBazaar, by fingerprint only | "This picture is really a program." |
 | **Changed files** (`aegis watch-files FOLDER`) | What is new, changed or gone since the last look | "Somebody else has been editing your site." |
+| **Open ports** (Nmap, then the CVE database) | Which program and version answers on each open port, its known flaws, and whether ready-made attack code is public (Exploit-DB, Metasploit) with a plain explanation of the attack. AEGIS never runs it | "Your file server is from 2011, and a ready-made key for it is on the internet." |
+| **Attack code look-up** (`aegis exploits CVE-2017-0144`, `aegis exploits openssh 7.2`) | The same list that `searchsploit` reads, and Metasploit's module list | "Beginners can use this flaw, so repair it first." |
+| **Leak search** (part of every scan with internet) | Certificate logs, Shodan's stored entry, documents and old pages in the web archive, and links for the searches only you can do. The site gets no request from this | "This is what a stranger knows before touching your site." |
+| **Optional tools** (`--with gobuster,sqlmap,xsstrike`) | Gobuster tries about 270 names to find hidden pages. sqlmap and XSStrike look for database and script holes, only on a test copy | "We also tried the doors that no sign points to." |
 | **Staged penetration test** (`aegis pentest`) | All steps in order, on a throw-away copy on your own computer only | "A rehearsal burglary on a model of the house." |
 | **Computer audit** | See SETUP_GUIDE Part 3 | "Your laptop's front door and windows." |
 
 Confidence tags: **Confirmed** = AEGIS observed it directly. **Likely** = strong signal, verify. **Needs manual check** = a person must judge. Items that could not be read (for example BitLocker without Administrator rights) are listed as *not assessed*, never as weaknesses.
 
-Commands: `aegis scan`, `aegis host`, `aegis malware-scan PATH`, `aegis kev-check FILE.csv`, `aegis visitor-check`, `aegis password-check`, `aegis phishing-check`, `aegis pentest`, `aegis lint`, `aegis code-check`, `aegis log-check`, `aegis file-check`, `aegis watch-files`, `aegis report`, `aegis update`, `aegis serve`, `aegis tools`.
+Commands: `aegis scan`, `aegis host`, `aegis malware-scan PATH`, `aegis kev-check FILE.csv`, `aegis visitor-check`, `aegis password-check`, `aegis phishing-check`, `aegis pentest`, `aegis exploits`, `aegis lint`, `aegis code-check`, `aegis log-check`, `aegis file-check`, `aegis watch-files`, `aegis report`, `aegis update`, `aegis serve`, `aegis tools`.
 
 If a site does not answer, AEGIS says **NOT ASSESSED** and ends with exit code 3. That is never a clean result.
 
@@ -36,6 +40,15 @@ Which layer is looked at by what:
 | 2. Outside scripts and services | Visitor view: list of outside addresses, comparison with the maker's original, change since the last look (`--remember FILE`) |
 | 3. What happens in the visitor's browser | Visitor view |
 | 4. DNS, certificate, domain reputation | Web checks and visitor view |
+
+## Optional tools: Gobuster, sqlmap and XSStrike
+
+They never start by themselves. Name them with `--with`, or tick them in the dashboard under **New assessment**.
+
+- **Nmap** finds the program and version behind a port. **Gobuster** finds pages and folders that nothing links to. They answer different questions.
+- `aegis scan https://your-site --with gobuster ...` is slow on purpose and only reads. Ask the owner and the hosting company first: many hosts block such searches.
+- `aegis pentest http://127.0.0.1:8000 --throwaway --with sqlmap,xsstrike ...` runs the other two on a copy on your own computer. sqlmap is limited to detection: nothing is read out of the database.
+- Install: `go install github.com/OJ/gobuster/v3@latest`, `pip install sqlmap`, and XSStrike from github.com/s0md3v/XSStrike with a small start command named `xsstrike`. AEGIS has its own checks for database and script holes, so a scan is complete without them.
 
 ## For your own website: code, logs and files
 

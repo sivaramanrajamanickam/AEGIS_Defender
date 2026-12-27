@@ -51,7 +51,7 @@ def _like_catchall(r: httpx.Response, base: httpx.Response | None) -> bool:
     return (_sig(r)[2] == _sig(base)[2]) or (min(a, b) / max(a, b, 1) > 0.97 and "html" in r.headers.get("content-type", "") and "html" in base.headers.get("content-type", ""))
 
 
-async def verify(guard, base_url: str, urls: list[str], cap: int = 40) -> tuple[list[Finding], str]:
+async def verify(guard, base_url: str, urls: list[str], cap: int = 40, origin: str = "A public web archive recorded this URL", tool: str = "aegis-history") -> tuple[list[Finding], str]:
     cands = pick(urls, cap)
     if not cands:
         return [], f"{len(urls)} archived URLs; none looked like a backup, config file or admin page"
@@ -80,9 +80,9 @@ async def verify(guard, base_url: str, urls: list[str], cap: int = 40) -> tuple[
             looks_data = kind == "file" and "html" not in ctype
             sev, ver = ("high", V.LIKELY.value) if looks_data else (("low", V.NEEDS_MANUAL.value) if kind == "admin" else ("medium", V.NEEDS_MANUAL.value))
             out.append(Finding(
-                title=("Old sensitive-looking file still downloadable: " if kind == "file" else "Old admin/internal path still answers: ") + path,
-                category="exposure", severity=sev, asset=host, source="aegis-history", url=u,
-                evidence=f"A public web archive recorded this URL; today it answers HTTP 200 ({ctype or 'no content type'}, {len(r.content)} bytes) and differs from the site's normal 'page not found' answer.",
+                title=(("Sensitive-looking file can be downloaded: " if kind == "file" else "Admin or internal page answers: ") if tool != "aegis-history" else ("Old sensitive-looking file still downloadable: " if kind == "file" else "Old admin/internal path still answers: ")) + path,
+                category="exposure", severity=sev, asset=host, source=tool, url=u,
+                evidence=f"{origin}; today it answers HTTP 200 ({ctype or 'no content type'}, {len(r.content)} bytes) and differs from the site's normal 'page not found' answer.",
                 confidence="medium", verification=ver, cwe=["CWE-538"] if kind == "file" else ["CWE-284"], rule_id=f"history:live:{path}",
                 impact="Forgotten backups, exports and config files often hold passwords, database dumps or personal data; anyone can fetch them if the address is known." if kind == "file"
                 else "Forgotten admin or test areas are common entry points and are often unpatched or unprotected.",

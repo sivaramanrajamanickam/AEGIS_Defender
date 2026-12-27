@@ -9,8 +9,9 @@ import os
 import secrets
 import time
 from pathlib import Path
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, SecretStr
@@ -76,6 +77,7 @@ class ScanReq(BaseModel):
     visitor_view: bool = False              # open pages like an ordinary visitor, outside scripts included
     manifest: dict | None = None            # controlled-testing manifest (identities, seeded test records, ownership)
     approve_write_tests: bool = False       # operator approves state-changing test requests on the manifest's disposable records
+    with_tools: list[Literal["gobuster", "sqlmap", "xsstrike"]] = []        # optional tools, run only when named
     zap_active: bool = False                # ZAP full active attack scan (advanced + approval only)
 
 
@@ -98,6 +100,12 @@ def index():
 @app.get("/static/app.js")
 def js():
     return PlainTextResponse((STATIC / "app.js").read_text(encoding="utf-8"), media_type="application/javascript")
+
+
+@app.get("/api/exploits", dependencies=[Depends(auth)])
+def exploit_lookup(q: str = Query(..., min_length=3, max_length=80)):
+    from . import exploits
+    return {"made": exploits.index()["made"], "rows": exploits.search(q)}
 
 
 @app.get("/api/tools", dependencies=[Depends(auth)])
@@ -162,7 +170,7 @@ async def start(req: ScanReq):
 
     async def job():
         try:
-            holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, enrich=not req.offline, progress=note,
+            holder["id"] = await run_scan(store, tid, repo=req.repo, tools=req.tools, with_tools=req.with_tools, enrich=not req.offline, progress=note,
                                        crawl={"enabled": req.crawl, "max_pages": req.max_pages, "max_depth": req.max_depth, "js": req.js_crawl, "visitor": req.visitor_view}, auth_cfg=auth_cfg, zap_active=req.zap_active)
         except Exception as e:
             PROGRESS.setdefault(tid, []).append({"t": time.time(), "tool": "pipeline", "msg": f"FAILED: {e}"})

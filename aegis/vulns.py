@@ -115,6 +115,34 @@ def web_stack(texts: list[str]) -> list[dict]:
     return out
 
 
+# nmap files some makers under another name than NVD does
+CPE_ALIAS = {("igor_sysoev", "nginx"): ("nginx", "nginx"), ("nginx", "nginx"): ("nginx", "nginx"), ("mysql", "mysql"): ("oracle", "mysql"), ("redislabs", "redis"): ("redis", "redis"),
+             ("vsftpd", "vsftpd"): ("vsftpd_project", "vsftpd"), ("jetty", "jetty"): ("eclipse", "jetty"), ("mortbay", "jetty"): ("eclipse", "jetty"), ("elasticsearch", "elasticsearch"): ("elastic", "elasticsearch"),
+             ("matt_johnston", "dropbear_ssh_server"): ("dropbear_ssh_project", "dropbear_ssh"), ("memcached", "memcached"): ("memcached", "memcached")}
+_DISTRO = re.compile(r"(?i)ubuntu|debian|red ?hat|centos|rocky|almalinux|\.el\d|\+deb|suse|fedora")
+
+
+def port_stack(assets: list[dict]) -> tuple[list[dict], list[str]]:
+    """Programs behind open ports, as nmap read them -> (items with product and version, ports that hide their version)."""
+    out, hidden = {}, []
+    for a in assets:
+        if a.get("type") != "port":
+            continue
+        where, text, items = a["value"].split("/")[0], a.get("version") or "", []
+        for c in a.get("cpe") or []:
+            m = re.match(r"cpe:/a:([^:]+):([^:]+):(\d[^:]*)", c)
+            if m:
+                vendor, product = CPE_ALIAS.get((m[1], m[2]), (m[1], m[2]))
+                v = re.match(r"\d+(?:\.\d+)*(?:[a-z]$)?", m[3])[0]             # 7.2p2 -> 7.2: NVD keeps the 'p2' in another field
+                items.append({"friendly": a.get("product") or product, "name": f"{a.get('product') or product} {m[3]}", "version": v, "cpe": cpe_for(vendor, product, v)})
+        for it in items or web_stack([text]):
+            x = out.setdefault(it["cpe"], {**it, "where": where, "service": a.get("service", ""), "distro": bool(_DISTRO.search(text)), "ports": []})
+            x["ports"].append(where)
+        if not items and not web_stack([text]):
+            hidden.append(f"{where} ({a.get('service') or 'unknown service'})")
+    return list(out.values()), hidden
+
+
 # ---------------------------------------------------------------------------------------------------------------------------
 @dataclass
 class CVE:
@@ -202,7 +230,13 @@ async def nvd_findings(items: list[dict], asset: str, url: str, limit: int = 40,
                 stats["errors"].append(f"{it['friendly']}: {type(e).__name__}: {str(e)[:80]}")
                 continue
             if cves:
-                findings.append(_finding(it, cves, asset, url, unscoped))
+                f = _finding(it, cves, asset, it.get("where") or url, unscoped)
+                if it.get("where"):
+                    f.evidence = f"Open port {', '.join(it['ports'][:5])} is answered by {it['name']}. {f.evidence}"
+                    if it.get("distro"):
+                        f.verification, f.confidence = V.NEEDS_MANUAL.value, "low"
+                        f.evidence += " The greeting also names a Linux distribution: these often repair flaws without raising the version number, so check the installed package before acting."
+                findings.append(f)
     finally:
         if own:
             await client.aclose()
@@ -211,7 +245,9 @@ async def nvd_findings(items: list[dict], asset: str, url: str, limit: int = 40,
 
 
 def _finding(it: dict, cves: list[CVE], asset: str, url: str, unscoped: int = 0) -> Finding:
-    cves = sorted(cves, key=lambda c: (not c.kev, -(c.score or 0)))
+    from . import exploits
+    public = exploits.index()["cves"]
+    cves = sorted(cves, key=lambda c: (not c.kev, c.id not in public, -(c.score or 0)))        # used by criminals first, then with ready-made code
     top = cves[0]
     nk = sum(c.kev for c in cves)
     sev = max((c.severity for c in cves), key=["low", "medium", "high", "critical"].index)

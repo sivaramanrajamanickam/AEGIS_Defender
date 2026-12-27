@@ -62,7 +62,7 @@ class ResourceMonitor:
 async def run_scan(store: Store, target_id: str, profile: str | None = None, repo: str | None = None,
                    tools: list[str] | None = None, max_parallel: int = 2, suppressions: list[dict] | None = None,
                    scan_id: str | None = None, enrich: bool = True, progress=None,
-                   crawl: dict | None = None, auth_cfg=None, zap_active: bool = False) -> str:
+                   crawl: dict | None = None, auth_cfg=None, zap_active: bool = False, with_tools: list[str] | None = None) -> str:
     tgt = store.get_target(target_id)
     guard = guard_for_target(store, tgt)
     auth_profile = guard.auth.profile
@@ -70,7 +70,7 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
     if PROFILE_ORDER[profile] > PROFILE_ORDER[auth_profile]:
         raise ScopeError(f"Requested profile {profile!r} exceeds authorised profile {auth_profile!r}")
     params = {"repo": repo, "tools": tools, "max_parallel": max_parallel, "suppressions": suppressions or [], "enrich": enrich,
-              "crawl": crawl or {}, "auth": auth_cfg.public() if auth_cfg else None, "zap_active": zap_active}   # credentials are NEVER stored: only account labels
+              "crawl": crawl or {}, "auth": auth_cfg.public() if auth_cfg else None, "zap_active": zap_active, "with_tools": with_tools or []}   # credentials are NEVER stored: only account labels
 
     resumed = scan_id is not None
     with store.session() as s:
@@ -125,7 +125,9 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
 
         # ---- external tools ----------------------------------------------------
         host = urlparse(tgt.url).hostname
-        selected = [ADAPTERS[t] for t in (tools if tools is not None else ADAPTERS.keys()) if t in ADAPTERS]
+        named = {*(tools or []), *(with_tools or [])}
+        selected = [ADAPTERS[t] for t in dict.fromkeys([*(tools if tools is not None else ADAPTERS.keys()), *(with_tools or [])]) if t in ADAPTERS]
+        test_copy = bool(profile == "advanced" and auth_cfg and auth_cfg.write_approved and (auth_cfg.manifest or {}).get("disposable") is True)
         sem = asyncio.Semaphore(max_parallel)
 
         async def run_tool(cls):
@@ -135,6 +137,34 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
                 d = done_tools[tid]
                 all_findings.extend(Finding(**x) for x in json.loads(d.findings_json or "[]"))
                 tool_summary.append({"tool": tid, "status": "ok", "detail": "resumed"})
+                return
+            why = ""
+            if getattr(ad, "opt_in", False):
+                if tid not in named:
+                    why = f"optional tool, not asked for (add --with {tid})"
+                elif ad.test_copy_only and not test_copy:
+                    why = "sends attack texts: needs profile advanced, approved write tests and a target marked disposable"
+                elif ad.needs_addresses:
+                    from .modules import careful
+                    seen = {}
+                    for a in assets:
+                        u = str(a.get("value", ""))
+                        if a.get("type") in ("endpoint", "page", "url", "api") and "=" in urlparse(u).query and not careful.changes_data(urlparse(u).path):
+                            seen.setdefault((urlparse(u).path, tuple(sorted(x.split("=")[0] for x in urlparse(u).query.split("&")))), u)
+                    ad.addresses = []
+                    for u in list(seen.values())[:15]:
+                        try:
+                            guard.check_url(u, tid)
+                            ad.addresses.append(u)
+                        except ScopeError:
+                            continue
+                    if not ad.addresses:
+                        why = "the crawl found no address with a parameter to test"
+            if why:
+                tool_summary.append({"tool": tid, "status": "skipped", "detail": why})
+                _save(store, scan_id, tid, "skipped", why)
+                if tid in named:
+                    note(tid, f"skipped: {why}")
                 return
             if PROFILE_ORDER[profile] < PROFILE_ORDER[ad.min_profile]:
                 tool_summary.append({"tool": tid, "status": "skipped", "detail": f"needs profile {ad.min_profile}"})
@@ -157,7 +187,7 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
                 target = tgt.url
                 guard.check_url(target, tid)
             if tid == "nuclei_kev":
-                ad.writes = bool(profile == "advanced" and auth_cfg and auth_cfg.write_approved and (auth_cfg.manifest or {}).get("disposable") is True)
+                ad.writes = test_copy
             if tid == "zap":
                 ad.auth_headers = zap_headers
                 ad.active = bool(zap_active and profile == "advanced")
@@ -185,7 +215,41 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
             tool_summary.append({"tool": tid, "status": res.status, "detail": res.detail or f"{len(res.findings)} findings"})
             note(tid, f"{res.status}: {len(res.findings)} findings {res.detail}")
 
-        await asyncio.gather(*(run_tool(c) for c in selected))
+        await asyncio.gather(*(run_tool(c) for c in selected if not getattr(c, "opt_in", False)))
+        for c in selected:                                  # one after the other, and last: they use the addresses found before
+            if getattr(c, "opt_in", False):
+                await run_tool(c)
+
+        # ---- hidden pages found by name (Gobuster): asked again and compared with the 'not found' page ---------------------------------
+        hidden = [a["value"] for a in assets if a.get("source") == "gobuster" and a.get("status") == 200]
+        if hidden and "aegis-hidden-pages" not in done_tools:
+            from .modules import history
+            try:
+                hf, detail = await history.verify(guard, tgt.url, hidden, origin="Found by trying a list of common names", tool="aegis-hidden-pages")
+                status, detail = "ok", detail.replace("archived URLs", "names answered")
+                told = {urlparse(f.url).path for f in all_findings if f.source == "aegis-web" and f.url}
+                hf = [f for f in hf if urlparse(f.url).path not in told]                  # the built-in check already reports this file
+            except Exception as e:  # noqa: BLE001
+                hf, detail, status = [], f"{type(e).__name__}: {str(e)[:160]}", "failed"
+            all_findings.extend(hf)
+            _save(store, scan_id, "aegis-hidden-pages", status, detail, "", 0.0, len(hf), hf)
+            tool_summary.append({"tool": "aegis-hidden-pages", "status": status, "detail": detail})
+            note("aegis-hidden-pages", f"{status}: {detail}")
+
+        # ---- what strangers can already find out: certificate logs, Shodan's stored entry, web archive (nothing is sent to the site) ----
+        if enrich and "aegis-leaks" not in done_tools:
+            from . import leaks
+            lf, la, llog = await leaks.look(host, want_archive=not any(a.get("type") == "historic_url" for a in assets))
+            assets.extend(a for a in la if a["type"] != "subdomain" or guard.host_allowed(a["value"]))
+            doc = leaks.documents([a["value"] for a in assets if a.get("type") == "historic_url"], host)
+            lf += [doc] if doc else []
+            all_findings.extend(lf)
+            detail = "; ".join(f"{x['source']}: {x['detail']}" for x in llog)
+            good = sum(x["status"] == "ok" for x in llog)
+            status = "ok" if good == len(llog) else "skipped" if all(x["status"] == "skipped" for x in llog) else "partial" if good else "failed"
+            _save(store, scan_id, "aegis-leaks", status, detail, "", 0.0, len(lf), lf)
+            tool_summary.append({"tool": "aegis-leaks", "status": status, "detail": detail})
+            note("aegis-leaks", f"{status}: {detail}")
 
         # ---- old archived URLs: which still answer today? (only with profile active_safe or higher: it sends GET requests) -------------
         hist = [a["value"] for a in assets if a.get("type") == "historic_url"]
@@ -208,19 +272,25 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
 
         # ---- known CVEs for detected server software (NVD) ----------------------------------------------------------------
         if enrich and "aegis-vulns" not in done_tools:
-            from . import vulns
+            from . import exploits, vulns
             texts = [str(a.get("server", "")) for a in assets if a.get("type") == "http_service"] + [str(t) for a in assets if a.get("type") == "http_service" for t in a.get("tech", [])]
             texts += [f.evidence for f in all_findings if f.rule_id.startswith(("disc:", "lib:"))]
-            items = vulns.web_stack(texts)
+            port_items, hidden_ports = vulns.port_stack(assets)
+            have = {i["cpe"] for i in port_items}
+            items = port_items + [i for i in vulns.web_stack(texts) if i["cpe"] not in have]
             if items:
                 try:
-                    vf, st = await vulns.nvd_findings(items, host, tgt.url, limit=15)
+                    vf, st = await vulns.nvd_findings(items, host, tgt.url, limit=20)
                     detail = f"{st['queried']} detected products checked against NVD, {len(vf)} with known CVEs" + (f"; {st['failed']} lookups FAILED ({'; '.join(st['errors'][:2])})" if st["failed"] else "")
                     status = "ok" if st["failed"] < st["queried"] else "failed"
+                    detail += f"; {st['skipped_over_limit']} more NOT looked up" if st["skipped_over_limit"] else ""
                 except Exception as e:
                     vf, detail, status = [], f"{type(e).__name__}: {e}", "failed"
+                vf += exploits.version_findings(items, {c for f in vf + all_findings for c in f.cve}, host, tgt.url)          # also when NVD does not answer
             else:
                 vf, detail, status = [], "no server software versions visible to match", "ok"
+            if hidden_ports:
+                detail += f"; {len(hidden_ports)} open ports do not tell their version, so nothing could be compared: {', '.join(hidden_ports[:8])}"
             all_findings.extend(vf)
             _save(store, scan_id, "aegis-vulns", status, detail, "", 0.0, len(vf), vf)
             tool_summary.append({"tool": "aegis-vulns", "status": status, "detail": detail})
@@ -236,6 +306,8 @@ async def run_scan(store: Store, target_id: str, profile: str | None = None, rep
             intel_status["kev_source"] = kev_src
         else:
             intel_status = {"kev": "disabled", "epss": "disabled"}
+        from . import exploits
+        intel_status["public_attack_code"] = exploits.enrich(findings)                         # looked up on this computer, works offline too
         findings = correlation.apply_suppressions(findings, suppressions or [])
         paths = correlation.attack_paths(findings)
         ranked = risk.rank(findings)
@@ -277,4 +349,4 @@ async def resume_scan(store: Store, scan_id: str) -> str:
     params = json.loads(sc.params_json or "{}")
     return await run_scan(store, sc.target_id, profile=sc.profile, repo=params.get("repo"), tools=params.get("tools"),
                           max_parallel=params.get("max_parallel", 2), suppressions=params.get("suppressions"), scan_id=scan_id, enrich=params.get("enrich", True),
-                          crawl=params.get("crawl"), zap_active=params.get("zap_active", False))   # credentials are not stored, so a resumed scan cannot be authenticated
+                          crawl=params.get("crawl"), zap_active=params.get("zap_active", False), with_tools=params.get("with_tools"))   # credentials are not stored, so a resumed scan cannot be authenticated

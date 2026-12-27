@@ -1,16 +1,21 @@
 """Concrete tool adapters. Each parses the tool's machine-readable output into Findings/assets."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
+from pathlib import Path
 from defusedxml import ElementTree as ET   # tool output is untrusted: block XXE/entity bombs
 from urllib.parse import urlparse
 
 from .. import kev
 from ..models import Finding, Verification, Confidence
 from ..modules.wire import rocketmq_version
-from .base import Adapter
+from .base import Adapter, AdapterResult
+
+UA = "AEGIS-Assessment/0.1 (authorised security assessment)"
 
 SEV = {"critical": "critical", "high": "high", "medium": "medium", "low": "low", "info": "info",
        "informational": "info", "unknown": "info", "error": "high", "warning": "medium",
@@ -160,7 +165,8 @@ class Nmap(Adapter):
                 mq = rocketmq_version(addr, port) if port in (10909, 10911) and p.get("protocol") == "tcp" else ""        # nmap does not know this service
                 if mq:
                     name, ver = "rocketmq", f"RocketMQ broker {mq}"
-                assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver})
+                assets.append({"type": "port", "value": f"{addr}:{port}/{p.get('protocol')}", "service": name, "version": ver,
+                               "product": (svc.get("product") or "") if svc is not None else "", "cpe": [c.text for c in p.findall("service/cpe") if c.text]})
                 if port in self.RISKY:
                     findings.append(Finding(
                         title=f"Exposed {self.RISKY[port]} service on port {port}", category="exposed-service",
@@ -419,4 +425,116 @@ class Waybackurls(_History):
         return ["waybackurls", "-no-subs", target]
 
 
-ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, NucleiKev, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP, Katana, Gau, Waybackurls)}
+class _Optional(Adapter):
+    """Runs only when the operator names it (--with / the tick box), never as part of a normal scan or a benchmark."""
+    opt_in = True
+    test_copy_only = False                         # True: also needs a target marked disposable, because it sends attack texts
+    needs_addresses = False                        # True: gets the addresses with a parameter that the crawl found
+    streams = True
+
+    def __init__(self):
+        super().__init__()
+        self.addresses: list[str] = []
+
+
+class Gobuster(_Optional):
+    """Finds hidden pages and folders by trying the names in aegis/wordlists/common.txt (it does not read service versions: that is Nmap's job).
+    GET only, slow, no redirects. What it finds is asked again by AEGIS and compared with the site's 'not found' page before it is reported."""
+    id, kind, timeout, min_profile = "gobuster", "url", 600, "active_safe"
+    categories = ["content-discovery"]
+    WORDS = Path(__file__).resolve().parent.parent / "wordlists" / "common.txt"
+    LINE = re.compile(r"^\s*/?(\S+)\s+\(Status: (\d{3})\)(?:\s+\[Size: (\d+)\])?(?:\s+\[--> (\S+?)\])?")
+    exclude = ""
+
+    def command(self, target, outfile, rps, profile):
+        return ["gobuster", "dir", "-u", target.rstrip("/") + "/", "-w", str(self.WORDS), "-t", "1", "--delay", f"{max(50, int(1000 / max(rps, 0.2)))}ms", "--timeout", "15s", "-q", "--no-progress", "--no-color", "-k",
+                "-a", UA, "-b", "404,410,429,500,501,502,503,504", *(["--exclude-length", self.exclude] if self.exclude else [])]
+
+    async def run(self, target, rps=5.0, profile="passive", workdir=None):
+        res = await super().run(target, rps, profile, workdir)
+        m = re.search(r"non existing urls.*?Length: (\d+)", res.detail + res.raw, re.S) if res.status == "failed" else None
+        if m:                                       # the site answers every address: leave out answers of that length and try once more
+            self.exclude = m[1]
+            res = await super().run(target, rps, profile, workdir)
+            if res.status == "failed":
+                res.detail = "INCONCLUSIVE: the site gives a different page for every made-up address, so hidden pages cannot be told apart. " + res.detail
+        return res
+
+    def parse(self, raw, target, file_text):
+        assets = []
+        for ln in raw.splitlines():
+            m = self.LINE.match(ln)
+            if m:
+                assets.append({"type": "endpoint", "value": f"{target.rstrip('/')}/{m[1].lstrip('/')}", "source": "gobuster", "status": int(m[2]), "size": int(m[3] or 0), "to": m[4] or ""})
+        return [], assets
+
+
+class Sqlmap(_Optional):
+    """Looks whether a parameter lets database commands through. Detection only: lowest level and risk, no time delays, no stacked commands, nothing read out of the database."""
+    id, kind, timeout, min_profile = "sqlmap", "url", 900, "advanced"
+    categories = ["injection"]
+    test_copy_only = needs_addresses = True
+    out_name = "results.csv"
+
+    def command(self, target, outfile, rps, profile):
+        work = os.path.dirname(outfile)
+        lst = os.path.join(work, "addresses.txt")
+        Path(lst).write_text("\n".join(self.addresses) + "\n")
+        return ["sqlmap", "-m", lst, "--batch", "--level", "1", "--risk", "1", "--technique", "BEU", "--threads", "1", "--delay", f"{1 / max(rps, 0.2):.2f}", "--timeout", "15", "--retries", "1", "--ignore-redirects",
+                "--disable-coloring", "--user-agent", UA, "--output-dir", os.path.join(work, "state"), "--results-file", outfile]
+
+    def parse(self, raw, target, file_text):
+        out = []
+        kinds = {"B": "yes/no answers", "E": "error messages", "U": "extra rows", "T": "delays", "S": "added commands", "Q": "inline questions"}
+        for r in csv.DictReader(io.StringIO(file_text)):
+            url, par, tech = r.get("Target URL") or "", r.get("Parameter") or "", r.get("Technique(s)") or ""
+            if not par or not tech:
+                continue
+            out.append(Finding(title=f"SQL injection in '{par}' (sqlmap)", category="injection", severity="critical", asset=_host(target), url=url, source="sqlmap", rule_id=f"sqlmap:{urlparse(url).path}:{par}", confidence="high", verification=Verification.CONFIRMED.value,
+                               cwe=["CWE-89"], evidence=f"sqlmap could steer the database through {r.get('Place') or 'GET'} parameter '{par}' by {', '.join(kinds.get(t, t) for t in tech)}. It was run for detection only: no table was read.",
+                               impact="An attacker can read, and often change, everything in the database.", remediation="Use prepared statements (parameters) for every database question; never build the SQL text by joining strings. Give the site's database account only the rights it needs."))
+        return out, []
+
+
+class XSStrike(_Optional):
+    """Tries whether text from the address comes back as working script. One address per run is what the program supports, so AEGIS calls it once for each."""
+    id, kind, timeout, min_profile = "xsstrike", "url", 240, "advanced"
+    categories = ["injection"]
+    test_copy_only = needs_addresses = True
+
+    def command(self, target, outfile, rps, profile):
+        return ["xsstrike", "-u", self.now, "--skip", "--skip-dom", "-t", "1", "-d", str(max(0, round(1 / max(rps, 0.2)))), "--timeout", "15", "--headers", f"User-Agent: {UA}"]
+
+    async def run(self, target, rps=5.0, profile="passive", workdir=None):
+        total = AdapterResult(tool=self.id)
+        late = 0
+        for self.now in self.addresses[:5]:
+            r = await super().run(target, rps, profile, workdir)
+            total.raw += r.raw[:200_000]
+            total.duration += r.duration
+            total.findings += r.findings
+            if r.status == "timeout":
+                late += 1
+            elif r.status != "ok":
+                total.status, total.detail = r.status, r.detail
+                return total
+        total.detail = f"{len(self.addresses[:5])} of {len(self.addresses)} addresses tried" + (f"; {late} stopped after {self.timeout}s, the rest of their attack texts was NOT tried" if late else "")
+        return total
+
+    def parse(self, raw, target, file_text):
+        text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+        par, best = "", {}
+        for ln in text.splitlines():
+            if m := re.search(r"Testing parameter: (\S+)", ln):
+                par = m[1]
+            elif m := re.search(r"Payload: (.+)", ln):
+                pay = m[1].strip()
+            elif (m := re.search(r"Efficiency: (\d+)", ln)) and par and int(m[1]) > best.get(par, (0, ""))[0]:
+                best[par] = (int(m[1]), pay)
+        return [Finding(title=f"Script text comes back unchanged in '{p}' (XSStrike)", category="xss", severity="high", asset=_host(target), url=self.now, source="xsstrike", rule_id=f"xsstrike:{urlparse(self.now).path}:{p}", confidence="medium",
+                        verification=Verification.LIKELY.value, cwe=["CWE-79"], evidence=f"XSStrike's text came back {eff}% unchanged: {pay[:160]} . XSStrike compares text and does not open a browser; AEGIS's own browser check proves whether it runs.",
+                        impact="A prepared link could run an attacker's script in the browser of whoever clicks it.", remediation="Encode every value for the place where it is written (HTML text, attribute, script) and add a Content-Security-Policy.")
+                for p, (eff, pay) in best.items() if eff >= 95], []
+
+
+ADAPTERS = {c.id: c for c in (Subfinder, HttpxPD, NucleiKev, Nuclei, Nmap, Semgrep, Gitleaks, Trivy, TestSSL, ZAP, Katana, Gau, Waybackurls, Gobuster, Sqlmap, XSStrike)}

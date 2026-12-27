@@ -20,7 +20,7 @@ import socket
 import ssl
 import time
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 
@@ -384,6 +384,9 @@ class WebAuditor:
                             "skipped": dict(res.skipped), "out_of_scope_hosts": sorted(res.external)[:30], "detail": res.summary()})
         for u, i in list(res.pages.items())[:400]:
             self.assets.append({"type": "page", "value": u, "status": i["status"], "title": i.get("title", ""), "as": label})
+        for u, names in list(res.params.items())[:200]:                      # addresses that take a parameter, search boxes included
+            if names and "?" not in u:
+                self.assets.append({"type": "endpoint", "value": u + "?" + "&".join(f"{quote(str(n))}=1" for n in sorted(names)[:12]), "source": "crawl parameters"})
 
     async def check_auth(self):
         from . import crawler, auth

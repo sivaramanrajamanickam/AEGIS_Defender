@@ -26,6 +26,7 @@ on:
       accounts_authorised: {description: "Tick to confirm the client supplied this test account for this assessment and agreed to signed-in testing", type: boolean, default: false, required: false}
       visitor_view: {description: "Also open pages like an ordinary visitor and watch what outside scripts do", type: boolean, default: false, required: false}
       own_checks_only: {description: "Careful scan of a live site: only AEGIS's own checks, without nuclei, nmap, ZAP and the other outside tools", type: boolean, default: false, required: false}
+      find_hidden_pages: {description: "Also try about 270 common names with Gobuster to find hidden pages (needs the owner's yes)", type: boolean, default: false, required: false}
       repo_url: {description: "Optional: client source repo to clone for SAST/secrets/dependency scans (https URL; private repos need a PAT secret)", required: false}
 permissions:
   contents: read
@@ -58,6 +59,7 @@ jobs:
           go install github.com/projectdiscovery/katana/cmd/katana@latest
           go install github.com/lc/gau/v2/cmd/gau@latest
           go install github.com/tomnomnom/waybackurls@latest
+          go install github.com/OJ/gobuster/v3@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           go clean -cache -modcache
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
@@ -89,6 +91,7 @@ jobs:
           ADMIN_USER: ${{ inputs.admin_username }}
           VISITOR: ${{ inputs.visitor_view }}
           OWN_ONLY: ${{ inputs.own_checks_only }}
+          HIDDEN: ${{ inputs.find_hidden_pages }}
           LOGIN_URL: ${{ inputs.login_url }}
           LOGIN_MODE: ${{ inputs.login_mode }}
           VURL: ${{ inputs.verify_url }}
@@ -113,6 +116,7 @@ jobs:
           fi
           if [ "$JS" = "true" ]; then ARGS+=(--js-crawl); fi
           if [ "$VISITOR" = "true" ]; then ARGS+=(--visitor-view); fi
+          if [ "$HIDDEN" = "true" ]; then ARGS+=(--with gobuster); fi
           if [ "$OWN_ONLY" = "true" ]; then ARGS+=(--tools none); fi
           if [ -n "$ADMIN_USER$SECOND_USER" ] && [ -z "$TEST_USER" ]; then echo "Give test_username as well: the scan compares the other accounts with it."; exit 2; fi
           if [ -n "$TEST_USER" ]; then
