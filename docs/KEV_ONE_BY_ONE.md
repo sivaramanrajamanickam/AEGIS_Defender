@@ -1,6 +1,6 @@
-# Every CISA entry, tested one by one (2026-12-26)
+# Every CISA entry, tested one by one (2026-12-27)
 
-`STAMP commit c04e45c+changes | run 51926059286 attempt 1 | target CISA list and version data of 2026-12-26 | checklist 528f0c3beb87 (1867 items) | 10s`
+`STAMP commit fb8f861+changes | run 52088346852 attempt 1 | target CISA list and version data of 2026-12-27 | checklist 528f0c3beb87 (1867 items) | 8s`
 
 **1867 of 1867** entries were recognised on a simulated machine with an affected version. 1834 were also silent on the repaired machine; for 33 no safe version is published. This tests recognition by version, build number or update date. No exploit was run and no vulnerable program was installed.
 
