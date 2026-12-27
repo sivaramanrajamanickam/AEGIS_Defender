@@ -14,7 +14,7 @@ jobs:
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e ".[browser]" && python -m playwright install --with-deps chromium
       - run: python -m bench.run_bench lab
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-lab", path: bench-out/, if-no-files-found: ignore}
 
@@ -42,7 +42,7 @@ jobs:
           echo "--- xss_r form"; curl -s -b $J http://127.0.0.1:8081/vulnerabilities/xss_r/ | grep -i -E "<form|<input" | head -4
           echo "--- xss_r reflect"; curl -s -b $J -G --data-urlencode "name=aegisx\"'<q>" http://127.0.0.1:8081/vulnerabilities/xss_r/ | grep -i aegisx | head -2
       - run: python -m bench.run_bench dvwa http://127.0.0.1:8081
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-dvwa", path: bench-out/, if-no-files-found: ignore}
 
@@ -68,7 +68,7 @@ jobs:
           echo "--- research page (no login)"; curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" http://127.0.0.1:4000/research
       - run: python -m bench.run_bench nodegoat http://127.0.0.1:4000
         env: {BENCH_TARGET_REPO: /tmp/nodegoat}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-nodegoat", path: bench-out/, if-no-files-found: ignore}
       - if: failure()
@@ -86,7 +86,7 @@ jobs:
           docker run -d --name webgoat -p 127.0.0.1:8080:8080 -e TZ=UTC webgoat/webgoat
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:8080/WebGoat/login && break; sleep 4; done
       - run: python -m bench.run_bench webgoat http://127.0.0.1:8080
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-webgoat", path: bench-out/, if-no-files-found: ignore}
       - if: failure()
@@ -108,7 +108,7 @@ jobs:
           for p in /graphiql /graphql; do echo "=== $p (browser Accept header)"; curl -s -D - -H "Accept: text/html" http://127.0.0.1:5013$p | head -c 600 | head -14; echo; done
           curl -s -I -H 'Origin: https://evil.example' http://127.0.0.1:5013/graphql | grep -i access-control || true
       - run: python -m bench.run_bench dvga http://127.0.0.1:5013
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-dvga", path: bench-out/, if-no-files-found: ignore}
       - if: failure()
@@ -132,7 +132,7 @@ jobs:
           curl -s -X POST http://127.0.0.1:5000/users/v1/login -H 'Content-Type: application/json' -d '{"username":"evid1","password":"wrong"}'; echo
           curl -s "http://127.0.0.1:5000/users/v1/evid1'" | head -c 300; echo
       - run: python -m bench.run_bench vampi http://127.0.0.1:5000
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-vampi", path: bench-out/, if-no-files-found: ignore}
       - if: failure()
@@ -150,7 +150,7 @@ jobs:
           docker run -d -p 127.0.0.1:8082:8080 jeroenwillemsen/wrongsecrets:latest-no-vault
           for i in $(seq 1 60); do curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8082/ | grep -qE "^(200|301|302|401|403|404)$" && break; sleep 4; done
       - run: python -m bench.run_bench wrongsecrets http://127.0.0.1:8082
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-wrongsecrets", path: bench-out/, if-no-files-found: ignore}
       - if: failure()
@@ -174,7 +174,7 @@ jobs:
           for i in $(seq 1 60); do p=$((9000+i)); for t in $(seq 1 30); do curl -sf http://127.0.0.1:$p/health >/dev/null && break; sleep 2; done; curl -sf http://127.0.0.1:$p/health >/dev/null || echo "app $i NOT UP"; done
       - run: python -m bench.faultline /tmp/faultline/ground_truth/v2.0.json /tmp/faultline/apps all ${{ matrix.list }}
         env: {BENCH_TARGET_REPO: /tmp/faultline}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-faultline-${{ matrix.list }}", path: bench-out/, if-no-files-found: ignore}
       - if: failure()

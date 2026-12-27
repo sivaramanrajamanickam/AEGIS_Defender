@@ -23,7 +23,7 @@ jobs:
           curl -s -D - -X POST http://127.0.0.1:3000/rest/user/login -H 'Content-Type: application/json' -d '{"email":"aegis'"'"'x1","password":"Wrong-1"}' | grep -a -i -o -E '.{0,60}(sqlite|sequelize|error:).{0,120}' | head -8; echo
       - name: AEGIS vs Juice Shop
         run: python -m bench.run_bench juice http://127.0.0.1:3000
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-juice", path: bench-out/, if-no-files-found: ignore}
 
@@ -49,7 +49,7 @@ jobs:
             echo "=== GET $u (no login)"; curl -s -D - -o /tmp/b http://127.0.0.1:8888$u | head -6; head -c 160 /tmp/b; echo; done
       - name: AEGIS vs crAPI
         run: python -m bench.run_bench crapi http://127.0.0.1:8888
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-crapi", path: bench-out/, if-no-files-found: ignore}
       - if: failure()

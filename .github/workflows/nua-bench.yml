@@ -38,7 +38,7 @@ jobs:
         env:
           BENCH_TARGET_REPO: /tmp/nua
           BENCH_SOURCE_CODE: ${{ matrix.source == 'with' && format('/tmp/nua/nua-lab-{0}', matrix.lab) || '' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-${{ matrix.kind }}-${{ matrix.source }}-source", path: bench-out/, if-no-files-found: ignore}
       - if: failure()

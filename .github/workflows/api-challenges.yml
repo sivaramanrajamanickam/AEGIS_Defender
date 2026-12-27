@@ -17,7 +17,7 @@ jobs:
       - name: Differential run (vulnerable must be found, fixed must stay clean)
         run: python -m bench.api_challenges /tmp/avc all
         env: {BENCH_TARGET_REPO: /tmp/avc}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "result-api-challenges", path: bench-out/, if-no-files-found: ignore}
 
