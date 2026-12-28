@@ -1,4 +1,4 @@
-# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-27)
+# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-28)
 
 CISA lists **1867** known exploited vulnerabilities.
 
