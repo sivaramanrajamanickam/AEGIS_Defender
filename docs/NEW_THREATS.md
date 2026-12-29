@@ -1,8 +1,11 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-28
+Generated 2026-12-29
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
+| 2026-12-28 | CVE-2026-152654 | SonicWall SMA1000 Appliances | SonicWall SMA1000 Appliances Authentication Bypass Using an Alternate Path or Channel Vulnerability |
+| 2026-12-28 | CVE-2026-139968 | Six Apart Movable Type | Six Apart Movable Type Code Injection Vulnerability |
+| 2026-12-28 | CVE-2026-155261 | Rocket Software Rocket Terminal Emulator | Rocket Software Rocket Terminal Emulator Missing Authentication for Critical Function Vulnerability |
 | 2026-12-23 | CVE-2026-156442 | Quantum CatDV | Quantum CatDV Server Improper Neutralization of Special Elements used in an SQL Command Vulnerability |
 | 2026-12-23 | CVE-2026-156441 | Quantum CatDV | Quantum CatDV Server Missing Authentication for Critical Function Vulnerability |
 | 2026-12-23 | CVE-2026-125615 | Six Apart Movable Type | Six Apart Movable Type OS Command Injection Vulnerability |
