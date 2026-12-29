@@ -1,8 +1,8 @@
-# Every CISA entry, tested one by one (2026-12-28)
+# Every CISA entry, tested one by one (2026-12-29)
 
-`STAMP commit 9fbd27f+changes | run 52275655564 attempt 1 | target CISA list and version data of 2026-12-28 | checklist 528f0c3beb87 (1867 items) | 13s`
+`STAMP commit fcb363f+changes | run 52497419784 attempt 1 | target CISA list and version data of 2026-12-29 | checklist 38fc9ef9022c (1870 items) | 10s`
 
-**1867 of 1867** entries were recognised on a simulated machine with an affected version. 1834 were also silent on the repaired machine; for 33 no safe version is published. This tests recognition by version, build number or update date. No exploit was run and no vulnerable program was installed.
+**1870 of 1870** entries were recognised on a simulated machine with an affected version. 1837 were also silent on the repaired machine; for 33 no safe version is published. This tests recognition by version, build number or update date. No exploit was run and no vulnerable program was installed.
 
 | Entry | Flaw | Recognised by | Silent after repair | What to do |
 |---|---|---|---|---|
@@ -1664,6 +1664,7 @@
 | CVE-2026-136858 | JetBrains TeamCity Authorization Bypass Through User-Controlled Key Vulnerability | version | yes | update to 2026.1.7 or newer |
 | CVE-2026-138442 | ServiceNow AI Platform Unsafe Reflection Vulnerability | version | yes | update to a version newer than zurich |
 | CVE-2026-139934 | Microsoft Azure API Management Incorrect Authorization Vulnerability | product name only | no safe version known | no fixed version is published in the public data |
+| CVE-2026-139968 | Six Apart Movable Type Code Injection Vulnerability | version | yes | update to 8.8.9 or newer |
 | CVE-2026-140097 | Vite Improper Encoding or Escaping of Output Vulnerability | version | yes | update to 6.4.6 or newer |
 | CVE-2026-142119 | ONLYOFFICE Workspace Insufficient Verification of Data Authenticity Vulnerability | version | yes | update to 12.9.0 or newer |
 | CVE-2026-142383 | Fortinet FortiWeb Path Traversal Vulnerability | version | yes | update to 7.4.14 or newer |
@@ -1683,12 +1684,14 @@
 | CVE-2026-151754 | Barracuda Email Security Gateway OS Command Injection Vulnerability | version | yes | update to 9.4.0.033 or newer |
 | CVE-2026-152070 | Acronis Backup Improper Authorization Vulnerability | version | yes | update to 1.9.3 or newer |
 | CVE-2026-152079 | Acronis Backup OS Command Injection Vulnerability | version | yes | update to 1.9.3 or newer |
+| CVE-2026-152654 | SonicWall SMA1000 Appliances Authentication Bypass Using an Alternate Path or Channel Vulnerability | version | yes | update to 12.4.3-03670 or newer |
 | CVE-2026-15409 | SonicWall SMA1000 Appliances Server-Side Request Forgery Vulnerability | version | yes | update to a version newer than 12.5.0-02800 |
 | CVE-2026-15410 | SonicWall SMA1000 Appliances Code Injection Vulnerability | version | yes | update to a version newer than 12.5.0-02800 |
 | CVE-2026-154269 | Drupal Core Missing Authorization Vulnerability | version | yes | update to 10.6.24 or newer |
 | CVE-2026-155111 | Mitel MiCollab Initialization of a Resource with an Insecure Default Vulnerability | version | yes | update to 10.3.0.105 or newer |
 | CVE-2026-155112 | Mitel MiCollab OS Command Injection Vulnerability | version | yes | update to 10.3.0.105 or newer |
 | CVE-2026-155117 | Mitel MiCollab Untrusted Search Path Vulnerability | version | yes | update to 10.3.0.105 or newer |
+| CVE-2026-155261 | Rocket Software Rocket Terminal Emulator Missing Authentication for Critical Function Vulnerability | version | yes | update to 10.3.1.5 or newer |
 | CVE-2026-156441 | Quantum CatDV Server Missing Authentication for Critical Function Vulnerability | version | yes | update to 10.8.1 or newer |
 | CVE-2026-156442 | Quantum CatDV Server Improper Neutralization of Special Elements used in an SQL Command Vulnerability | version | yes | update to 10.8.1 or newer |
 | CVE-2026-1603 | Ivanti Endpoint Manager (EPM) Authentication Bypass Vulnerability | version | yes | update to 2024 or newer |
