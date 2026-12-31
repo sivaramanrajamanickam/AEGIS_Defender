@@ -1,6 +1,6 @@
-# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-30)
+# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-31)
 
-CISA lists **1874** known exploited vulnerabilities.
+CISA lists **1882** known exploited vulnerabilities.
 
 | Way of finding it | Entries | Needs |
 |---|---|---|
@@ -9,7 +9,7 @@ CISA lists **1874** known exploited vulnerabilities.
 | Version comparison | 1722 | the version: shown by the site, read by the PC audit, or in an inventory file |
 | Date of the last update | 115 | the PC audit or an inventory file |
 | Product name only, a person must check | 33 | the product name |
-| No way yet | 4 | CVE-2026-161211, CVE-2026-52728, CVE-2020-15175, CVE-2026-149358 |
+| No way yet | 12 | CVE-2026-107105, CVE-2026-149566, CVE-2026-13403, CVE-2026-107101, CVE-2026-94182, CVE-2026-160616, CVE-2026-160618, CVE-2026-160619, CVE-2026-161211, CVE-2026-52728 |
 
 An entry can have both a remote test and a version comparison. A product that shows nothing on the network and is in no inventory cannot be found by any of these. A clean result therefore never means 'free of these flaws'.
 
@@ -42,5 +42,5 @@ Proof: `docs/KEV_ONE_BY_ONE.md` (every entry on a simulated machine) and `docs/K
 | SAP | 16 | 7 |
 | Arm | 9 | 0 |
 | Palo Alto Networks | 17 | 9 |
+| Broadcom | 9 | 2 |
 | F5 | 11 | 4 |
-| Broadcom | 8 | 2 |
