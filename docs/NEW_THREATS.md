@@ -1,8 +1,16 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-30
+Generated 2026-12-31
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
+| 2026-12-30 | CVE-2026-107105 | Trellix Trellix HX Console | Trellix HX Console Authentication Bypass Using an Alternate Path or Channel Vulnerability |
+| 2026-12-30 | CVE-2026-149566 | Broadcom VMware vCenter | Broadcom VMware vCenter OS Command Injection Vulnerability |
+| 2026-12-30 | CVE-2026-13403 | Trellix Trellix HX Console | Trellix HX Console Server-Side Request Forgery Vulnerability |
+| 2026-12-30 | CVE-2026-107101 | Trellix Trellix HX Console | Trellix HX Console Authentication Bypass by Spoofing Vulnerability |
+| 2026-12-30 | CVE-2026-94182 | PaperCut PaperCut NG/MF | PaperCut NG/MF Weak Authentication Vulnerability |
+| 2026-12-30 | CVE-2026-160616 | PaperCut PaperCut NG/MF | PaperCut NG/MF Insufficient Granularity of Access Control Vulnerability |
+| 2026-12-30 | CVE-2026-160618 | PaperCut NG/MF | PaperCut MF External Control of File Name or Path Vulnerability |
+| 2026-12-30 | CVE-2026-160619 | PaperCut MF | PaperCut MF Deserialization of Untrusted Data Vulnerability |
 | 2026-12-29 | CVE-2026-161211 | Validator Nu.Validator | Validator Nu.Validator Improper Control of Generation of Code Vulnerability |
 | 2026-12-29 | CVE-2026-52728 | pluginsGLPI GenericObject | pluginsGLPI GenericObject Improper Control of Generation of Code Vulnerability |
 | 2026-12-29 | CVE-2020-15175 | GLPI Project / Teclib GLPI | Teclib GLPI Files or Directories Accessible to External Parties Vulnerability |
@@ -67,5 +75,3 @@ Generated 2026-12-30
 | 2026-12-07 | CVE-2026-145693 | Microsoft Exchange Server | Microsoft Exchange Server Improper Neutralization of Input During Web Page Generation (Cross-site Scripting) Vulnerability |
 | 2026-12-04 | CVE-2026-139934 | Microsoft Azure API Management (APIM) | Microsoft Azure API Management Incorrect Authorization Vulnerability |
 | 2026-12-03 | CVE-2026-87887 | Acronis Acronis Backup | Acronis Acronis Backup Incorrect Authorization Vulnerability |
-| 2026-11-30 | CVE-2026-125160 | TYPO3 TYPO3 CMS | TYPO3 CMS Information Disclosure Vulnerability |
-| 2026-11-30 | CVE-2026-61500 | Rejetto HTTP File Server (HFS) | Rejetto HTTP File Server (HFS) Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG) Vulnerability |
