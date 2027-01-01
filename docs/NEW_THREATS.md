@@ -1,8 +1,9 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2026-12-31
+Generated 2027-01-01
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
+| 2026-12-31 | CVE-2026-160777 | Halo Service Solutions HaloPSA | Halo Service Solutions HaloPSA Authentication Bypass Using an Alternate Path or Channel Vulnerability |
 | 2026-12-30 | CVE-2026-107105 | Trellix Trellix HX Console | Trellix HX Console Authentication Bypass Using an Alternate Path or Channel Vulnerability |
 | 2026-12-30 | CVE-2026-149566 | Broadcom VMware vCenter | Broadcom VMware vCenter OS Command Injection Vulnerability |
 | 2026-12-30 | CVE-2026-13403 | Trellix Trellix HX Console | Trellix HX Console Server-Side Request Forgery Vulnerability |
