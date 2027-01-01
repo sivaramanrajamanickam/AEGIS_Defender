@@ -1,15 +1,15 @@
-# How AEGIS looks for the flaws criminals are using now (auto-generated 2026-12-31)
+# How AEGIS looks for the flaws criminals are using now (auto-generated 2027-01-01)
 
-CISA lists **1882** known exploited vulnerabilities.
+CISA lists **1883** known exploited vulnerabilities.
 
 | Way of finding it | Entries | Needs |
 |---|---|---|
-| Remote test, always run | 509 | only the address |
-| Remote test that changes something on the target | 91 | the advanced profile (own or disposable systems) |
+| Remote test, always run | 510 | only the address |
+| Remote test that changes something on the target | 90 | the advanced profile (own or disposable systems) |
 | Version comparison | 1722 | the version: shown by the site, read by the PC audit, or in an inventory file |
 | Date of the last update | 115 | the PC audit or an inventory file |
 | Product name only, a person must check | 33 | the product name |
-| No way yet | 12 | CVE-2026-107105, CVE-2026-149566, CVE-2026-13403, CVE-2026-107101, CVE-2026-94182, CVE-2026-160616, CVE-2026-160618, CVE-2026-160619, CVE-2026-161211, CVE-2026-52728 |
+| No way yet | 13 | CVE-2026-160777, CVE-2026-107105, CVE-2026-149566, CVE-2026-13403, CVE-2026-107101, CVE-2026-94182, CVE-2026-160616, CVE-2026-160618, CVE-2026-160619, CVE-2026-161211 |
 
 An entry can have both a remote test and a version comparison. A product that shows nothing on the network and is in no inventory cannot be found by any of these. A clean result therefore never means 'free of these flaws'.
 
