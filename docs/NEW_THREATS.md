@@ -1,5 +1,5 @@
 # Newly exploited vulnerabilities (CISA KEV, last 30 days)
-Generated 2027-01-01
+Generated 2027-01-02
 
 | Added | CVE | Product | Name |
 |---|---|---|---|
